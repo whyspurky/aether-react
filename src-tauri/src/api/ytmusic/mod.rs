@@ -1,0 +1,10 @@
+pub mod auth;
+pub mod browse;
+pub mod client;
+pub mod commands;
+pub mod deobf;
+pub mod local_proxy;
+pub mod models;
+pub mod player;
+pub mod search;
+pub mod ytdlp;

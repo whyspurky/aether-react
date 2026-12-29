@@ -1,0 +1,3 @@
+# msvc-линкер не понимает -fuse-ld=lld и ругается LNK4044, флаг убран
+# [build]
+# rustc-wrapper = "C:\\Users\\usedcvnt\\.cargo\\bin\\sccache.exe"
