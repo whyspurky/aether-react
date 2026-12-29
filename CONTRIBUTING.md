@@ -31,7 +31,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
 ## стиль
 
 - код английский, комментарии и ui русские, строчными
-- один коммит одно логическое изменение, формат `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`
+- коммиты: один логический смысл на коммит, формат Conventional Commits, типы, scope и примеры в [docs/public/commits.md](./docs/public/commits.md)
 - `title=` не используем, для доступности `aria-label`
 - цвета только через css переменные, accent через `var(--accent-primary)`
 

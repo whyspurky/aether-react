@@ -24,6 +24,8 @@ _бэк_ это tauri 2, rust, rodio, wreq, sqlite
 
 [build](./build.md) как собрать
 
+[commits](./commits.md) правила коммитов
+
 [contributing](../../CONTRIBUTING.md), [roadmap](../../md/ROADMAP.md), [известные баги](../../md/BUGS.md), [changelog](../../md/CHANGELOG.md)
 
 ## лицензия
