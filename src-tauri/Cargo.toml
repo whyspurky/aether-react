@@ -17,7 +17,7 @@ tauri-build = { version = "2.7.2", features = [] }
 [dependencies]
 log = "0.4.35"
 md5 = "0.8"
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 tauri = { version = "2.12.3", features = ["devtools", "protocol-asset", "tray-icon"] }
 tauri-plugin-log = "2.10.2"
 
