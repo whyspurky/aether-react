@@ -89,7 +89,6 @@ react сторона приложения
 
 библиотека сохраняется отдельными таблицами sqlite
 
-подробности: [store](../context/code/store.md)
 
 ## hooks
 
@@ -123,4 +122,4 @@ react сторона приложения
 
 20 встроенных тем и пользовательские темы, accent через `var(--accent-primary)` и `var(--accent-muted)`
 
-подробности: [ui](../context/code/ui.md), [catalog](../context/code/catalog.md)
+
