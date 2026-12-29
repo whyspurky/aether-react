@@ -58,7 +58,7 @@ hickory-resolver = { version = "0.26", default-features = false, features = [
 urlencoding = "2"
 regex = "1"
 # solver подписи youtube исполняет скрипт плеера в quickjs
-rquickjs = "0.12"
+rquickjs = "0.15"
 cpal = "0.18.2"
 discord-rich-presence = "1.1"
 rodio = { version = "0.23.0", features = ["symphonia-all", "experimental"] }
