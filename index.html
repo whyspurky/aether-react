@@ -1,0 +1,38 @@
+<!doctype html>
+
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/logotip.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#161616" />
+    <title>Aether</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #161616; overflow: hidden; }
+      #root { height: 100%; }
+      .boot-splash { position: fixed; inset: 0; z-index: 120; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--bg-primary, #161616); color: var(--text-primary, #fff); font-family: 'Outfit', system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+      .boot-word { display: flex; align-items: flex-end; font-size: 2.25rem; line-height: 2.5rem; font-weight: 500; letter-spacing: -0.025em; }
+      .boot-letter { display: inline-block; animation: bootLetter 0.26s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: calc(var(--i, 0) * 20ms); }
+      .boot-bar { margin-top: 1.5rem; height: 2px; width: 6rem; overflow: hidden; border-radius: 999px; background: rgba(255, 255, 255, 0.08); }
+      .boot-bar-fill { display: block; height: 100%; width: 33.333%; border-radius: 999px; background: var(--accent-primary, #b0b0b0); animation: bootBar 0.9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+      @keyframes bootLetter { from { opacity: 0; transform: translateY(14px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+      @keyframes bootBar { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div aria-hidden="true" class="boot-splash">
+        <div class="boot-word">
+          <span class="boot-letter" style="--i: 0">a</span>
+          <span class="boot-letter" style="--i: 1">e</span>
+          <span class="boot-letter" style="--i: 2">t</span>
+          <span class="boot-letter" style="--i: 3">h</span>
+          <span class="boot-letter" style="--i: 4">e</span>
+          <span class="boot-letter" style="--i: 5">r</span>
+        </div>
+        <div class="boot-bar"><span class="boot-bar-fill"></span></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html> 

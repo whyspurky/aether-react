@@ -1,0 +1,1063 @@
+/* src/index.css */
+
+/* Outfit для сплэша лежит в бандле: холодный старт не ждет внешний Google Fonts */
+@font-face {
+  font-family: 'Outfit';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url('./assets/ui/outfit-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Outfit';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url('./assets/ui/outfit-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-primary: #0F0F0F;
+    --bg-secondary: #1A1A1A;
+    --bg-tertiary: #262626;
+    --bg-card: #181818;
+    --bg-elevated: #2A2A2A;
+
+    --text-primary: #FFFFFF;
+    --text-secondary: #C8C8C8;
+    --text-tertiary: #888888;
+    --text-inverse: #0F0F0F;
+
+    --accent-primary: #B0B0B0;
+    --accent-secondary: #D0D0D0;
+    --accent-hover: #C8C8C8;
+    --accent-active: #808080;
+    --accent-muted: rgba(255, 255, 255, 0.08);
+
+    --border-subtle: rgba(255, 255, 255, 0.06);
+    --border-visible: rgba(255, 255, 255, 0.12);
+
+    --glass-bg: rgba(255, 255, 255, 0.05);
+    --glass-border: rgba(255, 255, 255, 0.08);
+
+    /* фоновая обложка: насыщенность и базовая видимость слоёв */
+    --cover-saturate: 1.25;
+    --cover-opacity: 0.25;
+  }
+
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:focus,
+  button:focus-visible {
+    outline: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  html, body, #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  img {
+    -webkit-user-drag: none;
+  }
+
+  body {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: 'Outfit', system-ui, sans-serif;
+  }
+
+  * {
+    border-color: var(--border-subtle);
+  }
+
+  .rounded-2xl,
+  .rounded-xl,
+  .rounded-lg {
+    isolation: isolate;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover {
+    scrollbar-color: var(--accent-primary) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-button {
+    display: none;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--text-tertiary);
+    border-radius: 4px;
+    opacity: 0;
+    transition: opacity 0.3s ease, background 0.3s ease, transform 0.2s ease;
+  }
+  *:hover::-webkit-scrollbar-thumb {
+    opacity: 1;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--accent-primary);
+    transform: scaleX(1.2);
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    background: var(--accent-primary);
+    border-radius: 50%;
+    cursor: pointer;
+    margin-top: -5px;
+    margin-left: -0.5px;
+    position: relative;
+    z-index: 20;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    background: var(--accent-primary);
+    border-radius: 50%;
+    cursor: pointer;
+    border: none;
+  }
+  input[type="range"]:focus {
+    outline: none;
+  }
+}
+
+@layer utilities {
+  .scrollbar-hidden {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-hidden::-webkit-scrollbar {
+    display: none;
+  }
+
+  .custom-scrollbar-hidden {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .custom-scrollbar-hidden::-webkit-scrollbar {
+    display: none;
+  }
+
+  .custom-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: var(--text-tertiary) transparent;
+    padding-right: 8px;
+  }
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 3px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+    margin: 4px 0;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--text-tertiary);
+    border-radius: 1px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: var(--accent-primary);
+  }
+
+  .settings-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 20px;
+    background: transparent;
+    cursor: pointer;
+    outline: none;
+  }
+  .settings-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+  }
+  .settings-slider::-moz-range-track {
+    height: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+  }
+  .settings-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    background: #ffffff;
+    border-radius: 50%;
+    margin-top: -5px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  .settings-slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    background: #ffffff;
+    border-radius: 50%;
+    border: none;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  .settings-slider:hover::-webkit-slider-thumb {
+    transform: scale(1.15);
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.4);
+  }
+  .settings-slider:hover::-moz-range-thumb {
+    transform: scale(1.15);
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.4);
+  }
+  .settings-slider:active::-webkit-slider-thumb {
+    transform: scale(1.25);
+  }
+  .settings-slider:active::-moz-range-thumb {
+    transform: scale(1.25);
+  }
+  .settings-slider::-moz-range-progress {
+    height: 4px;
+    background: #ffffff;
+    border-radius: 999px;
+  }
+
+  .noise-overlay::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.015;
+    z-index: 1;
+    border-radius: inherit;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' /%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .cover-layer {
+    opacity: var(--cover-opacity, 0.25);
+  }
+  /* will-change не держим: анимация сама промоутит слой на 300 мс, а постоянный
+     промоут двух полноэкранных слоев держит лишние текстуры в композиторе */
+  .cover-layer-enter {
+    animation: coverFadeIn 300ms ease-out;
+  }
+  .cover-layer-exit {
+    animation: coverFadeOut 300ms ease-out forwards;
+  }
+
+  .animate-content-fade-in {
+    animation: contentFadeIn 0.3s ease-out forwards;
+  }
+
+  .animate-queue-slide-in {
+    animation: queueSlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .animate-page-in {
+    animation: fadeInUpPage 0.2s ease-out forwards;
+  }
+
+  /* настройки: мягкий подъем карточек, both держит паузу стаггера скрытой */
+  .animate-settings-in {
+    animation: settingsRise 0.36s cubic-bezier(0.2, 0.9, 0.4, 1) both;
+  }
+  .animate-settings-fade {
+    animation: settingsFade 0.2s ease-out both;
+  }
+
+  /* один именованный переход: без transition-all и без анимации раскладки */
+  .transition-ui {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* выдвигающийся рельс: ширина и зазор анимируются одной кривой, чтобы рабочая
+     область ехала без ступеньки. зазор шире обычного, на скрытии не слипается,
+     а в покое его нет и область стоит симметрично */
+  .sidebar-rail {
+    transition:
+      width calc(0.46s * var(--ui-anim, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+      margin calc(0.46s * var(--ui-anim, 1)) cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .sidebar-rail[data-state='closed'] {
+    transition-duration: calc(0.22s * var(--ui-anim, 1));
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* экран загрузки: только transform и opacity, чтобы анимация шла в композиторе */
+  .boot-splash-out {
+    animation: bootFadeOut 0.18s ease-out both;
+  }
+  .boot-letter {
+    animation: bootLetter 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(var(--i, 0) * 20ms);
+  }
+  .boot-bar-fill {
+    animation: bootBar 0.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  @keyframes bootFadeOut {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes bootLetter {
+    from {
+      opacity: 0;
+      transform: translateY(14px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes bootBar {
+    from {
+      transform: translateX(-120%);
+    }
+    to {
+      transform: translateX(320%);
+    }
+  }
+
+  .animate-menu-enter {
+    animation: menuEnter 0.15s cubic-bezier(0.2, 0.9, 0.4, 1) forwards;
+  }
+  .animate-menu-exit {
+    animation: menuExit 0.15s ease-in forwards;
+  }
+
+  .animate-modal-backdrop {
+    animation: modalBackdrop 0.2s ease-out forwards;
+  }
+  .animate-modal-content {
+    animation: modalContent 0.2s cubic-bezier(0.2, 0.9, 0.4, 1) forwards;
+  }
+
+  .animate-library-backdrop {
+    animation: libraryBackdrop 0.18s ease-out forwards;
+  }
+  .animate-library-drawer {
+    animation: libraryDrawer 0.28s cubic-bezier(0.2, 0.9, 0.4, 1) forwards;
+  }
+  .animate-library-backdrop-out {
+    animation: libraryBackdropOut 0.18s ease-in forwards;
+  }
+  .animate-library-drawer-out {
+    animation: libraryDrawerOut 0.18s ease-in forwards;
+  }
+
+  .playerbar-enter {
+    animation: playerbarEnter 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .playerbar-exit {
+    animation: playerbarExit 0.18s cubic-bezier(0.55, 0, 1, 0.45) forwards;
+  }
+
+  /* обложка страницы плеера дышит пока играет, на паузе замирает */
+  .animate-cover-breathe {
+    animation: coverBreathe 9s ease-in-out infinite alternate;
+  }
+
+  /* тень обложки из акцента темы, вместо белого свечения */
+  .cover-shadow {
+    box-shadow: 0 24px 60px -24px color-mix(in srgb, var(--accent-primary) 45%, transparent);
+  }
+
+  /* микро-движение иконок: рост на hover, продавливание на клик */
+  .icon-motion {
+    display: inline-flex;
+    transition: transform 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  button:hover .icon-motion,
+  [role='button']:hover .icon-motion {
+    transform: scale(1.1);
+  }
+  button:active .icon-motion,
+  [role='button']:active .icon-motion {
+    transform: scale(0.95);
+  }
+
+  /* в списках треков иконки не растут, там остаётся только анимация сердечка */
+  [data-list-row] button:hover .icon-motion,
+  [data-list-row] button:active .icon-motion,
+  [data-list-row] [role='button']:hover .icon-motion,
+  [data-list-row] [role='button']:active .icon-motion {
+    transform: none;
+  }
+
+  /* брызг и пульсация сердечка */
+  .like-burst {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    background: radial-gradient(circle, var(--accent-primary) 0%, transparent 70%);
+    pointer-events: none;
+    animation: likeBurst 420ms ease-out forwards;
+  }
+  .like-pop {
+    display: inline-flex;
+    animation: likePop 320ms cubic-bezier(0.2, 0.9, 0.4, 1);
+  }
+}
+
+/* морф аватара и имени при смене таба артиста */
+::view-transition-group(artist-avatar) {
+  animation-duration: 340ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+::view-transition-group(artist-name) {
+  animation-duration: 260ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+@keyframes coverFadeIn {
+  from { opacity: 0; }
+  to { opacity: var(--cover-opacity, 0.25); }
+}
+
+@keyframes coverFadeOut {
+  from { opacity: var(--cover-opacity, 0.25); }
+  to { opacity: 0; }
+}
+
+@keyframes contentFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* очередь выезжает справа, а не проявляется */
+@keyframes queueSlideIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes fadeInUpPage {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes settingsRise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes settingsFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes menuEnter {
+  from { opacity: 0; transform: translateY(-6px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes menuExit {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(6px) scale(0.96); }
+}
+
+@keyframes modalBackdrop {
+  from { opacity: 0; backdrop-filter: blur(0px); }
+  to { opacity: 1; backdrop-filter: blur(12px); }
+}
+
+@keyframes modalContent {
+  from { opacity: 0; transform: scale(0.95) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes libraryBackdrop {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes libraryDrawer {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes libraryBackdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes libraryDrawerOut {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(24px); }
+}
+
+@keyframes playerbarEnter {
+  0% { transform: translateY(100%); opacity: 0; }
+  60% { opacity: 1; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes playerbarExit {
+  0% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(100%); opacity: 0; }
+}
+
+@keyframes eqBar {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+@keyframes checkPop {
+  0% { opacity: 0; transform: scale(0.4); }
+  55% { opacity: 1; transform: scale(1.2); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* крайний таймкод уточнился по файлу: мягкое проявление вместо резкой подмены */
+@keyframes durationAppear {
+  0% { opacity: 0.35; transform: translateY(2px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.duration-appear {
+  animation: durationAppear 260ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .duration-appear { animation: none; }
+}
+
+/* круг загрузки у кнопки play: вращение плюс бегущий штрих, как в riff */
+@keyframes playSpinnerSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes playSpinnerDash {
+  0% { stroke-dasharray: 4 100; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 72 100; stroke-dashoffset: -18; }
+  100% { stroke-dasharray: 72 100; stroke-dashoffset: -96; }
+}
+
+.play-spinner-ring {
+  transform-origin: center;
+  animation: playSpinnerSpin 1.8s linear infinite;
+}
+
+.play-spinner-ring circle {
+  stroke-dasharray: 4 100;
+  animation: playSpinnerDash 1.4s ease-in-out infinite;
+}
+
+/* быстрый режим: два класса на html гасят переходы и размытие панелей */
+html.no-transitions,
+html.no-transitions *,
+html.no-transitions *::before,
+html.no-transitions *::after {
+  transition-duration: 1ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}
+
+html.no-backdrop [class*='backdrop-blur'] {
+  backdrop-filter: none !important;
+}
+
+/* размытие панелей: сила приходит переменной, насыщенность как в riff */
+.panel-blur {
+  -webkit-backdrop-filter: blur(var(--panel-blur, 24px)) saturate(1.4);
+  backdrop-filter: blur(var(--panel-blur, 24px)) saturate(1.4);
+}
+
+/* быстрый режим и экономия гасят размытие панелей целиком */
+html.no-backdrop .panel-blur,
+html.potato .panel-blur {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* чистая тема без фона: сплошные цвета, никаких размытий, свечений и градиентов */
+html.ui-clean [class*='backdrop-blur'],
+html.ui-clean [class*='backdrop-saturate'],
+html.ui-clean .panel-blur {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html.ui-clean .hero-glow,
+html.ui-clean .glow-blob,
+html.ui-clean .like-burst,
+html.ui-clean .noise-overlay::after {
+  display: none;
+}
+
+html.ui-clean .cover-shadow {
+  box-shadow: none;
+}
+
+/* стекло на чистом фоне тоже сплошное: ховеры не просвечивают */
+html.ui-clean {
+  --glass-bg: var(--bg-elevated) !important;
+}
+
+/* режим экономии: максимально простой визуал, включается по фокусу или сворачиванию */
+html.potato *,
+html.potato *::before,
+html.potato *::after {
+  transition: none !important;
+  animation: none !important;
+  text-shadow: none !important;
+}
+
+/* тени гасим везде кроме фокуса, иначе пропадает кольцо с клавиатуры */
+html.potato *:not(:focus-visible) {
+  box-shadow: none !important;
+}
+
+html.potato [class*='backdrop-blur'],
+html.potato [class*='backdrop-saturate'] {
+  backdrop-filter: none !important;
+}
+
+html.potato [data-potato-hide],
+html.potato .noise-overlay::after {
+  display: none !important;
+}
+
+/* спиннер это индикатор, его оставляем живым */
+html.potato .animate-spin {
+  animation: spin 1s linear infinite !important;
+}
+
+html.potato .play-spinner-ring {
+  animation: playSpinnerSpin 1.8s linear infinite !important;
+}
+
+html.potato .play-spinner-ring circle {
+  animation: playSpinnerDash 1.4s ease-in-out infinite !important;
+}
+
+@keyframes transition-track-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes transition-track-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.transition-track-out {
+  animation: transition-track-out cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.transition-track-in {
+  animation: transition-track-in cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* обычная смена трека: те же кадры, что у кроссфейда, но фиксированная скорость */
+.track-swap-out {
+  animation: transition-track-out 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.track-swap-in {
+  animation: transition-track-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* вход обложки: только прозрачность, без сдвига, длительность задает компонент */
+@keyframes coverSwapIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cover-swap-in {
+  animation-name: coverSwapIn;
+  animation-fill-mode: both;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes transition-icons-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes transition-icons-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.transition-icons-out {
+  animation: transition-icons-out 180ms ease-in forwards;
+}
+
+.transition-icons-in {
+  animation: transition-icons-in 180ms ease-out;
+}
+
+@keyframes coverBreathe {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.02);
+  }
+}
+
+@keyframes likeBurst {
+  from {
+    opacity: 0.5;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+}
+
+@keyframes likePop {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.3);
+  }
+  70% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* акцентные цвета из обложки меняются плавно: без регистрации свойств css не умеет их интерполировать */
+@property --accent-primary {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #8b5cf6;
+}
+@property --accent-secondary {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #a78bfa;
+}
+@property --accent-hover {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #9f6bf8;
+}
+@property --accent-active {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #7c3aed;
+}
+@property --accent-muted {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(139, 92, 246, 0.14);
+}
+
+/* края маски у бегущего текста: без регистрации css не интерполирует ширину стопа */
+@property --fade-l {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-r {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 14px;
+}
+
+/* оформление: значения приходят из useAppearance, здесь только дефолты и правила */
+:root {
+  --ui-radius: 16px;
+  --ui-density: normal;
+  --ui-font-base: 14px;
+  --ui-font-small: 12px;
+  --ui-font-heading: 16px;
+  --ui-tracking: 0px;
+  --ui-weight: 400;
+  --ui-line-height: 1.5;
+  --ui-numeric: normal;
+  --ui-font: 'Outfit', system-ui, sans-serif;
+  --ui-icon-scale: 1;
+  --ui-icon-stroke: 2;
+  --ui-focus-width: 2px;
+  --ui-focus-color: var(--accent-primary);
+  --ui-scrollbar-width: 3px;
+  --ui-anim: 1;
+  /* уровни заливки: одна ручка на поля, строки, чипы и панели */
+  --fill-subtle: rgba(255, 255, 255, 0.04);
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-hover: rgba(255, 255, 255, 0.08);
+  --fill-strong: rgba(255, 255, 255, 0.12);
+}
+
+body {
+  font-family: var(--ui-font);
+  letter-spacing: var(--ui-tracking);
+  font-weight: var(--ui-weight);
+  line-height: var(--ui-line-height);
+  font-variant-numeric: var(--ui-numeric);
+}
+
+/* иконки: размер масштабом, толщина обводкой, без правок компонентов */
+.icon-motion svg {
+  transform: scale(var(--ui-icon-scale, 1));
+  transform-origin: center;
+}
+.icon-motion svg * {
+  stroke-width: var(--ui-icon-stroke, 2);
+}
+
+/* скроллбары */
+.custom-scrollbar::-webkit-scrollbar {
+  width: var(--ui-scrollbar-width, 3px);
+}
+html.ui-scrollbar-always .scrollbar-hidden {
+  scrollbar-width: thin;
+  -ms-overflow-style: auto;
+}
+html.ui-scrollbar-always .scrollbar-hidden::-webkit-scrollbar {
+  display: block;
+  width: var(--ui-scrollbar-width, 3px);
+}
+html.ui-scrollbar-always ::-webkit-scrollbar-thumb {
+  background: var(--text-tertiary);
+  border-radius: 999px;
+}
+html.ui-scrollbar-hidden .custom-scrollbar {
+  scrollbar-width: none;
+}
+html.ui-scrollbar-hidden .custom-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* спокойный режим: без размытия и с приглушённым фоном */
+html.ui-calm [class*='backdrop-blur'] {
+  backdrop-filter: none !important;
+}
+html.ui-calm .cover-layer {
+  opacity: calc(var(--cover-opacity) * 0.4);
+}
+
+/* фокус: включается только когда пользователь поменял настройку */
+html.ui-focus-custom :focus-visible {
+  outline: var(--ui-focus-width) solid var(--ui-focus-color);
+  outline-offset: 2px;
+}
+
+/* микроанимации */
+html.ui-no-press button:active {
+  transform: none !important;
+}
+html.ui-no-hover button:hover {
+  transform: none !important;
+}
+html.ui-glow [class*='bg-[var(--accent-primary)]'] {
+  box-shadow: 0 0 18px var(--accent-muted);
+}
+
+/* заголовки капсом */
+html.ui-caps-headings h1,
+html.ui-caps-headings h2,
+html.ui-caps-headings h3 {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* скорость анимаций и полное выключение */
+.animate-page-in {
+  animation-duration: calc(0.2s * var(--ui-anim, 1));
+}
+.animate-settings-in {
+  animation-duration: calc(0.36s * var(--ui-anim, 1));
+}
+.animate-settings-fade {
+  animation-duration: calc(0.2s * var(--ui-anim, 1));
+}
+.animate-content-fade-in {
+  animation-duration: calc(0.3s * var(--ui-anim, 1));
+}
+.animate-queue-slide-in {
+  animation-duration: calc(0.24s * var(--ui-anim, 1));
+}
+html.ui-no-motion *,
+html.ui-no-motion *::before,
+html.ui-no-motion *::after {
+  transition-duration: 1ms !important;
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+}
+
+/* переходы между страницами */
+.page-enter-fade {
+  animation: fadeInUpPage calc(0.2s * var(--ui-anim, 1)) ease-out both;
+}
+.page-enter-slide {
+  animation: pageSlideIn calc(0.24s * var(--ui-anim, 1)) cubic-bezier(0.2, 0.9, 0.4, 1) both;
+}
+.page-enter-none {
+  animation: none;
+}
+@keyframes pageSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* затухание у краёв вертикального скролла, стороны включает useScrollFade */
+[data-scroll-fade][data-fade-top] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+}
+[data-scroll-fade][data-fade-bottom] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%);
+}
+[data-scroll-fade][data-fade-top][data-fade-bottom] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
+
+/* маски затухания у краёв ленты считаются в HorizontalScroll по факту скролла */
+
+/* скелетон: спокойное дыхание и блик вместо резкого pulse */
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  animation: skeletonBreathe 2.4s ease-in-out infinite;
+}
+.skeleton-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, 0.05) 50%, transparent 65%);
+  animation: skeletonSheen 2.2s ease-in-out infinite;
+}
+@keyframes skeletonBreathe {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes skeletonSheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  60%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+html.potato .skeleton-shimmer::after,
+html.no-backdrop .skeleton-shimmer::after {
+  display: none;
+}
+
+
+/* мини-окно: прозрачный фон окна и короткие анимации как у оверлея liner */
+html.mini-window,
+html.mini-window body,
+html.mini-window #root {
+  background: transparent !important;
+  overflow: hidden;
+}
+@keyframes miniBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes miniCoverIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes miniTextIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.mini-backdrop-in {
+  animation: miniBackdropIn 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.mini-cover-in {
+  animation: miniCoverIn 250ms ease both;
+}
+.mini-text-in {
+  animation: miniTextIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
