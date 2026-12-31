@@ -14,6 +14,7 @@ import type { Playlist } from '@store/types';
 import type { PlaylistSort } from '@store/slices/ui';
 import { MAX_PLAYLIST_NAME_LENGTH } from '@/features/library/model';
 import { PlaylistCoverModal } from '@/features/library/components/PlaylistCoverModal';
+import { PlaylistDuplicatesModal } from '@/features/library/components/PlaylistDuplicatesModal';
 import { usePlaylistMenu } from '@/features/library/hooks/usePlaylistMenu';
 import { sortPlaylistTracks } from '@/features/library/playlistSort';
 import { findPlaylistByRouteId, playlistArtwork, playlistSourceArtwork } from '@/features/library/selectors';
@@ -79,6 +80,7 @@ export default function LibraryPlaylistPage() {
   const [nameDraft, setNameDraft] = useState('');
   const [coverOpen, setCoverOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [duplicatesOpen, setDuplicatesOpen] = useState(false);
   const [cacheProgress, setCacheProgress] = useState<PlaylistCacheProgress | null>(null);
   const cacheCancelRef = useRef(false);
   const { openPlaylistMenu } = usePlaylistMenu(() => setConfirmDelete(true));
@@ -99,6 +101,7 @@ export default function LibraryPlaylistPage() {
     setBulkCacheProgress(null);
     setIsRenaming(false);
     setCoverOpen(false);
+    setDuplicatesOpen(false);
     setCacheProgress(null);
   }, [playlistId]);
 
@@ -504,6 +507,17 @@ export default function LibraryPlaylistPage() {
               >
                 <Icon name="sliders-horizontal" size={15} />
               </button>
+              {!isFavorites && (
+                <button
+                  type="button"
+                  onClick={() => setDuplicatesOpen(true)}
+                  disabled={tracks.length < 2}
+                  aria-label="найти дубликаты"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-text-secondary transition-colors duration-200 hover:bg-white/[0.06] hover:text-text-primary active:scale-90 disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <Icon name="copy" size={15} />
+                </button>
+              )}
               <label className="flex h-9 min-w-0 items-center gap-2 rounded-xl bg-white/[0.05] px-3 text-text-tertiary transition-colors duration-200 focus-within:bg-white/[0.08] focus-within:text-text-secondary">
                 <Icon name="search" size={14} />
                 <input
@@ -729,6 +743,10 @@ export default function LibraryPlaylistPage() {
           onToggleSelect={toggleSelect}
         />
       </div>
+
+      {duplicatesOpen && !isFavorites && (
+        <PlaylistDuplicatesModal playlist={playlist} onClose={() => setDuplicatesOpen(false)} />
+      )}
 
       {!isFavorites && (
         <PlaylistCoverModal
