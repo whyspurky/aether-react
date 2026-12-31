@@ -95,6 +95,13 @@ export function useTrackContextMenu() {
       });
     }
 
+    items.push({
+      id: 'track-note',
+      label: 'заметка',
+      icon: 'square-text',
+      onClick: () => window.dispatchEvent(new CustomEvent('aether:track-note', { detail: track })),
+    });
+
     if (link) {
       items.push({
         id: 'share',

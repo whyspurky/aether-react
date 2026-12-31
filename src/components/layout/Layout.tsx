@@ -7,6 +7,7 @@ import { PlayerBar } from '../player/PlayerBar';
 import { QueueDrawer } from '../player/QueueDrawer';
 import { CoverBackground } from './CoverBackground';
 import { ToastHost } from '../ui/Toast';
+import { TrackNoteModal } from '../track/TrackNoteModal';
 import { TooltipHost } from '../ui/Tooltip';
 import { usePotatoMode } from '@hooks/app/usePotatoMode';
 import { useKeepAwake } from '@hooks/app/useKeepAwake';
@@ -202,6 +203,7 @@ export function Layout({ children }: LayoutProps) {
           </div>
 
           {playerNode}
+          <TrackNoteModal />
         </div>
       </div>
     </div>
