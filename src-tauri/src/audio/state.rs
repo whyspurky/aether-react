@@ -333,6 +333,12 @@ pub struct AppState {
     pub _sink_handle: Arc<Mutex<Option<rodio::MixerDeviceSink>>>,
     // устройство открывается в фоне или перед первым воспроизведением, не в setup
     pub sink_init: Arc<Mutex<()>>,
+    // режим системного вывода: переключение по умолчанию не трогает явный выбор
+    pub follow_default: Arc<AtomicBool>,
+    // устройство, на котором открыт текущий default sink
+    pub default_device_id: Arc<Mutex<Option<String>>>,
+    // смена устройства и ручной выбор не должны перемешиваться
+    pub output_lock: Arc<Mutex<()>>,
     pub app_handle: Arc<Mutex<Option<tauri::AppHandle>>>,
     pub tick_task: Arc<Mutex<Option<JoinHandle<()>>>>,
     pub volume_channel: Arc<Mutex<Option<tauri::ipc::Channel<u32>>>>,
@@ -365,6 +371,20 @@ pub struct AppState {
     // перемотки выполняются по одной: вторая во время первой не должна
     // пересобирать тот же поток и оставлять плеер в чужом состоянии
     pub seek_lock: Arc<Mutex<()>>,
+    // конец текущего трека и его id: следующий старт даёт first_sound_ms автоперехода
+    pub auto_end: Arc<Mutex<Option<(std::time::Instant, u64)>>>,
+}
+
+fn default_output_tag() -> Option<String> {
+    let host = cpal::default_host();
+    let device = host.default_output_device()?;
+    if let Ok(id) = device.id() {
+        return Some(id.to_string());
+    }
+    device
+        .description()
+        .ok()
+        .map(|d| format!("{}|{}", d.name(), d.driver().unwrap_or("")))
 }
 
 fn device_label(
@@ -490,9 +510,12 @@ impl AppState {
     }
 
     pub fn set_output_device(&self, id: Option<&str>) -> Result<String, String> {
+        let _output = self.output_lock.lock().unwrap_or_else(|e| e.into_inner());
         let _init = self.sink_init.lock().unwrap_or_else(|e| e.into_inner());
         let wanted = id.unwrap_or("").trim();
-        let (mut sink, label) = if wanted.is_empty() || wanted == "default" {
+        let default_mode = wanted.is_empty() || wanted == "default";
+        let default_tag = if default_mode { default_output_tag() } else { None };
+        let (mut sink, label) = if default_mode {
             let sink = rodio::DeviceSinkBuilder::open_default_sink()
                 .map_err(|e| format!("default output: {e}"))?;
             (sink, "default".to_string())
@@ -523,6 +546,9 @@ impl AppState {
 
         // смену устройства мы делаем сами: печать rodio на drop это шум в консоли
         sink.log_on_drop(false);
+        self.follow_default.store(default_mode, Ordering::SeqCst);
+        *self.default_device_id.lock().unwrap_or_else(|e| e.into_inner()) =
+            if default_mode { default_tag } else { None };
         let player = rodio::Player::connect_new(sink.mixer());
         let mut playback = self.playback.lock().unwrap_or_else(|e| e.into_inner());
         let mut sink_guard = self._sink_handle.lock().unwrap_or_else(|e| e.into_inner());
@@ -563,10 +589,12 @@ impl AppState {
         {
             return Ok(());
         }
+        let tag = default_output_tag();
         let mut sink = rodio::DeviceSinkBuilder::open_default_sink()
             .map_err(|e| format!("failed to open default audio sink: {e}"))?;
         // смену устройства мы делаем сами: печать rodio на drop это шум в консоли
         sink.log_on_drop(false);
+        *self.default_device_id.lock().unwrap_or_else(|e| e.into_inner()) = tag;
         let player = rodio::Player::connect_new(sink.mixer());
         let _playback = self.playback.lock().unwrap_or_else(|e| e.into_inner());
         let mut sink_guard = self._sink_handle.lock().unwrap_or_else(|e| e.into_inner());
@@ -576,12 +604,96 @@ impl AppState {
         Ok(())
     }
 
+    // системное устройство по умолчанию сменилось: переоткрываем default sink
+    // и возвращаем трек на ту же позицию, пауза и mute остаются как были
+    pub fn refresh_default_output(&self) -> Result<(), String> {
+        if !self.follow_default.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let Some(current) = default_output_tag() else {
+            return Ok(());
+        };
+        {
+            let stored = self.default_device_id.lock().unwrap_or_else(|e| e.into_inner());
+            if stored.as_deref() == Some(current.as_str()) {
+                return Ok(());
+            }
+        }
+        let _output = self.output_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.follow_default.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let Some(current) = default_output_tag() else {
+            return Ok(());
+        };
+        {
+            let stored = self.default_device_id.lock().unwrap_or_else(|e| e.into_inner());
+            if stored.as_deref() == Some(current.as_str()) {
+                return Ok(());
+            }
+        }
+        let (has_source, duration_ms, track_id) = {
+            let pb = self.playback.lock().unwrap_or_else(|e| e.into_inner());
+            (pb.source.is_some(), pb.duration_ms, pb.current_track_id)
+        };
+        // без длительности нечем перемотать новый плеер: старый источник еще жив,
+        // повторим на следующем опросе, когда длительность придет с фронта
+        if has_source && duration_ms == 0 {
+            return Ok(());
+        }
+        let position = if has_source {
+            crate::audio::output_position(self)
+        } else {
+            0.0
+        };
+        if has_source && !position.is_finite() {
+            return Ok(());
+        }
+        // старый переход и подготовленный стык привязаны к прежнему устройству
+        crate::audio::engine::clear_queued_next(self);
+        let tag = default_output_tag();
+        let _init = self.sink_init.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sink = rodio::DeviceSinkBuilder::open_default_sink()
+            .map_err(|e| format!("default output: {e}"))?;
+        sink.log_on_drop(false);
+        let player = rodio::Player::connect_new(sink.mixer());
+        let mut playback = self.playback.lock().unwrap_or_else(|e| e.into_inner());
+        if has_source {
+            // тик не должен принять пустой новый плеер за позицию 0
+            playback.seeking = true;
+        }
+        let mut sink_guard = self._sink_handle.lock().unwrap_or_else(|e| e.into_inner());
+        let mut player_guard = self.player.lock().unwrap_or_else(|e| e.into_inner());
+        player_guard.stop();
+        *player_guard = player;
+        *sink_guard = Some(sink);
+        *self.default_device_id.lock().unwrap_or_else(|e| e.into_inner()) = tag;
+        drop(player_guard);
+        drop(sink_guard);
+        drop(playback);
+        drop(_init);
+        if !has_source {
+            return Ok(());
+        }
+        let result = crate::audio::engine::seek(position, self);
+        if result.is_err() {
+            let mut pb = self.playback.lock().unwrap_or_else(|e| e.into_inner());
+            if pb.current_track_id == track_id {
+                pb.seeking = false;
+            }
+        }
+        result.map(|_| ())
+    }
+
     pub fn new() -> Result<Self, String> {
         // до фонового открытия sink плеер-заглушка, звук появится после ensure
         let (player, _detached) = rodio::Player::new();
-        Ok(Self {
+        let state = Self {
             _sink_handle: Arc::new(Mutex::new(None)),
             sink_init: Arc::new(Mutex::new(())),
+            follow_default: Arc::new(AtomicBool::new(true)),
+            default_device_id: Arc::new(Mutex::new(None)),
+            output_lock: Arc::new(Mutex::new(())),
             player: Arc::new(Mutex::new(player)),
             playback: Arc::new(Mutex::new(Playback::new())),
             app_handle: Arc::new(Mutex::new(None)),
@@ -606,7 +718,23 @@ impl AppState {
             play_seq: Arc::new(AtomicU64::new(0)),
             transition_starting: Arc::new(AtomicBool::new(false)),
             seek_lock: Arc::new(Mutex::new(())),
-        })
+            auto_end: Arc::new(Mutex::new(None)),
+        };
+        // событие смены default-устройства без окна сообщений windows недоступно:
+        // раз в секунду сверяем id устройства, на котором открыт default sink
+        let monitor = state.clone();
+        let spawned = std::thread::Builder::new()
+            .name("audio-output-monitor".into())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(1));
+                if let Err(err) = monitor.refresh_default_output() {
+                    log::debug!("[audio] автопереключение вывода: {err}");
+                }
+            });
+        if let Err(err) = spawned {
+            log::warn!("[audio] монитор устройства вывода не запустился: {err}");
+        }
+        Ok(state)
     }
 }
 
