@@ -65,6 +65,66 @@ CREATE TABLE IF NOT EXISTS stream_availability (
     copy_valid_until INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source, track_id, quality)
 );
+-- очередь скробблов: снимок метаданных и сервиса, без токенов и ключей
+CREATE TABLE IF NOT EXISTS scrobble_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    service TEXT NOT NULL,
+    account TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    last_class TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS scrobble_queue_due
+    ON scrobble_queue (service, account, retry_at);
+-- лирика: кэш lrclib и пользовательский слой по ключу source:track_id
+CREATE TABLE IF NOT EXISTS lyrics_cache (
+    track_key TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    payload TEXT,
+    duration_ms INTEGER NOT NULL,
+    fetched_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lyrics_user (
+    track_key TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    offset_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+-- журнал прослушиваний: upsert по id сессии проигрывания, без токенов
+CREATE TABLE IF NOT EXISTS listening_events (
+    id TEXT PRIMARY KEY,
+    track_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    artist_id INTEGER,
+    genre TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    played_ms INTEGER NOT NULL DEFAULT 0,
+    end_reason TEXT NOT NULL DEFAULT '',
+    context TEXT NOT NULL DEFAULT '',
+    loop_count INTEGER NOT NULL DEFAULT 0,
+    session TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL DEFAULT '',
+    started_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS listening_events_started ON listening_events (started_at);
+CREATE INDEX IF NOT EXISTS listening_events_track ON listening_events (track_id);
+CREATE TABLE IF NOT EXISTS track_notes (
+    track_id INTEGER PRIMARY KEY,
+    note TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    query TEXT NOT NULL,
+    normalized TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (kind, normalized)
+);
 "#;
 
 // одно соединение под мьютексом: записи редкие, WAL и так сериализует писателей
