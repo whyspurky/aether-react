@@ -22,7 +22,16 @@ pub struct DohResolver {
     last_good: Arc<Mutex<HashMap<String, (Instant, Vec<IpAddr>)>>>,
     // одновременные lookup одного имени ждут один поход в doh, а не дублируют его
     flights: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    #[cfg(test)]
+    test_lookup: Option<FakeLookup>,
 }
+
+#[cfg(test)]
+type FakeLookup = Arc<
+    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<IpAddr>, String>> + Send>>
+        + Send
+        + Sync,
+>;
 
 impl DohResolver {
     fn build() -> Option<Self> {
@@ -75,6 +84,8 @@ impl DohResolver {
             doh,
             last_good: Arc::new(Mutex::new(HashMap::new())),
             flights: Arc::new(Mutex::new(HashMap::new())),
+            #[cfg(test)]
+            test_lookup: None,
         })
 }
 
@@ -117,14 +128,12 @@ impl DohResolver {
             .clone()
     }
 
-    // все адреса из doh для моста обхода: ipv4 первыми, при отказе последний удачный ответ
-    pub async fn lookup_all(&self, host: &str) -> Vec<IpAddr> {
-        let key = host.to_ascii_lowercase();
-        let flight = self.flight_lock(&key);
-        let _flight = flight.lock().await;
-        let started = Instant::now();
-        let lookup = self.doh.lookup_ip(host).await;
-        match lookup {
+    async fn lookup_addresses(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        #[cfg(test)]
+        if let Some(fake) = &self.test_lookup {
+            return fake(host.to_string()).await;
+        }
+        match self.doh.lookup_ip(host).await {
             Ok(lookup) => {
                 let mut v4 = Vec::new();
                 let mut v6 = Vec::new();
@@ -136,22 +145,47 @@ impl DohResolver {
                     }
                 }
                 v4.extend(v6);
-                if !v4.is_empty() {
-                    self.remember_last_good(&key, v4.clone());
+                Ok(v4)
+            }
+            Err(err) => Err(err.to_string()),
+        }
+    }
+
+    // все адреса из doh для моста обхода: ipv4 первыми, при отказе последний удачный ответ
+    pub async fn lookup_all(&self, host: &str) -> Vec<IpAddr> {
+        let key = host.to_ascii_lowercase();
+        let flight = self.flight_lock(&key);
+        let _flight = flight.lock().await;
+        let started = Instant::now();
+        match self.lookup_addresses(host).await {
+            Ok(ips) => {
+                if !ips.is_empty() {
+                    self.remember_last_good(&key, ips.clone());
                 }
                 log::debug!(
                     "[dns] {}: {} адресов за {:?}",
                     host,
-                    v4.len(),
+                    ips.len(),
                     started.elapsed()
                 );
-                v4
+                ips
             }
-            Err(e) => {
-                log::warn!("[dns] doh не ответил для {}: {}", host, e);
+            Err(err) => {
+                log::warn!("[dns] doh не ответил для {}: {}", host, err);
                 self.fresh_last_good(&key).unwrap_or_default()
             }
         }
+    }
+
+    #[cfg(test)]
+    fn with_test_lookup<F, Fut>(lookup: F) -> Option<Self>
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<Vec<IpAddr>, String>> + Send + 'static,
+    {
+        let mut resolver = Self::build()?;
+        resolver.test_lookup = Some(Arc::new(move |host| Box::pin(lookup(host))));
+        Some(resolver)
     }
 }
 
@@ -221,6 +255,8 @@ impl Clone for DohResolver {
             // адреса последнего удачного ответа общие для всех клонов резолвера
             last_good: Arc::clone(&self.last_good),
             flights: Arc::clone(&self.flights),
+            #[cfg(test)]
+            test_lookup: self.test_lookup.clone(),
         }
     }
 }
@@ -273,6 +309,73 @@ mod tests {
             ),
         );
         assert!(first.fresh_last_good("stale.invalid").is_none());
+    }
+
+    #[tokio::test]
+    async fn slow_doh_lookup_is_bounded_by_connect_timeout() {
+        let resolver = DohResolver::with_test_lookup(|_host| async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            Ok(vec!["127.0.0.1".parse::<IpAddr>().unwrap()])
+        })
+        .unwrap();
+        let client = wreq::Client::builder()
+            .dns_resolver(resolver)
+            .connect_timeout(Duration::from_millis(120))
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let started = Instant::now();
+        assert!(client.get("http://slow.invalid/").send().await.is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "медленный dns не перекрыт connect_timeout: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_doh_lookup_uses_fresh_last_good() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let fail = Arc::new(AtomicBool::new(false));
+        let flag = fail.clone();
+        let resolver = DohResolver::with_test_lookup(move |_host| {
+            let flag = flag.clone();
+            async move {
+                if flag.load(Ordering::Relaxed) {
+                    Err("doh timeout".into())
+                } else {
+                    Ok(vec!["127.0.0.1".parse::<IpAddr>().unwrap()])
+                }
+            }
+        })
+        .unwrap();
+        let expected = vec!["127.0.0.1".parse::<IpAddr>().unwrap()];
+        assert_eq!(resolver.lookup_all("keep.invalid").await, expected);
+        fail.store(true, Ordering::Relaxed);
+        assert_eq!(resolver.lookup_all("keep.invalid").await, expected);
+    }
+
+    #[tokio::test]
+    async fn slow_host_does_not_block_lookup_of_another_host() {
+        let resolver = DohResolver::with_test_lookup(|host| async move {
+            if host == "slow.invalid" {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Ok(vec!["127.0.0.1".parse::<IpAddr>().unwrap()])
+        })
+        .unwrap();
+        let slow = resolver.clone();
+        let slow_task = tokio::spawn(async move { slow.lookup_all("slow.invalid").await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let fast = tokio::time::timeout(
+            Duration::from_millis(200),
+            resolver.lookup_all("fast.invalid"),
+        )
+        .await
+        .expect("быстрый хост не должен ждать медленный");
+        assert_eq!(fast.len(), 1);
+        assert!(!slow_task.is_finished());
+        slow_task.abort();
     }
 
     #[tokio::test]

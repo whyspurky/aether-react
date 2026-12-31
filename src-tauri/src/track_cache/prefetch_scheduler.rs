@@ -1059,6 +1059,35 @@ mod tests {
     }
 
     #[test]
+    fn failure_classification_reads_status_codes() {
+        let open = |code, message: &str| chunked::StreamOpenError::new(code, message);
+        assert_eq!(
+            classify_failure(&open("stream", "http 429 Too Many Requests")),
+            WarmFailureKind::RateLimited
+        );
+        assert_eq!(
+            classify_failure(&open("stream", "too many requests")),
+            WarmFailureKind::RateLimited
+        );
+        assert_eq!(
+            classify_failure(&open("unavailable", "сеть")),
+            WarmFailureKind::Network
+        );
+        assert_eq!(
+            classify_failure(&open("stream", "сеть")),
+            WarmFailureKind::Network
+        );
+        assert_eq!(
+            classify_failure(&open("drm", "encrypted hls is not supported")),
+            WarmFailureKind::Fatal
+        );
+        assert_eq!(
+            classify_failure(&open("cancelled", "прогрев отменён")),
+            WarmFailureKind::Cancelled
+        );
+    }
+
+    #[test]
     fn expired_tasks_are_cancelled_and_counted() {
         let now = Instant::now();
         let mut core = SchedulerCore::with_limit(2);
