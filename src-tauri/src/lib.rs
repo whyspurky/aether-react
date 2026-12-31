@@ -14,7 +14,18 @@ mod stream_availability;
 mod track_cache;
 mod zapret;
 mod global_binds;
+#[cfg(all(windows, not(test)))]
+mod smtc;
+#[cfg(not(all(windows, not(test))))]
+mod smtc {
+    // в тестовой сборке winrt-ссылки не линкуем: окружение без api-ms-win-core-winrt
+    pub fn init(_app: &tauri::AppHandle, _audio: crate::audio::AppState) {}
+    #[tauri::command]
+    pub fn smtc_set_track() {}
+}
 mod library;
+mod import;
+mod listening;
 mod secret;
 mod system;
 mod tray;
@@ -170,6 +181,7 @@ pub fn run() {
             db.migrate_from_json(&config_dir)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             stream_availability::init(&db);
+            let db_for_scrobble = db.clone();
             app.manage(db);
 
             let cache_dir = app
@@ -191,6 +203,7 @@ pub fn run() {
             let audio_for_discord = state.clone();
             let audio_for_scrobble = state.clone();
             let audio_for_startup = state.clone();
+            let audio_for_smtc = state.clone();
             app.manage(state);
             // открытие устройства может ждать драйвер: делаем в фоне, звук появится после ensure
             tauri::async_runtime::spawn_blocking(move || {
@@ -199,12 +212,15 @@ pub fn run() {
                 }
             });
 
+            // smtc windows: оверлей и гарнитура читают тот же движок, звук не меняется
+            smtc::init(app.handle(), audio_for_smtc);
+
             // discord presence живёт отдельным потоком и не блокирует аудио
             let discord = discord::DiscordState::new();
             discord.spawn(audio_for_discord);
             app.manage(discord);
 
-            let scrobble = scrobble::ScrobbleState::new();
+            let scrobble = scrobble::ScrobbleState::new(db_for_scrobble);
             scrobble.spawn(audio_for_scrobble);
             app.manage(scrobble);
 
@@ -349,6 +365,37 @@ pub fn run() {
             api::soundcloud::recommend::get_recommendations,
             api::soundcloud::recommend::get_mixes,
             api::soundcloud::fetch_url,
+            api::soundcloud::search_albums,
+            api::soundcloud::get_user_followers,
+            api::soundcloud::get_user_followings,
+            api::soundcloud::get_track_comments,
+            api::soundcloud::get_user_comments,
+            api::soundcloud::get_mixed_selections,
+            api::soundcloud::get_system_playlist,
+            api::soundcloud::resolve_track_url,
+            api::soundcloud::get_waveform,
+            api::soundcloud::my_play_history,
+            api::soundcloud::my_followings_ids,
+            api::soundcloud::my_track_likes_ids,
+            api::lyrics::lyrics_get,
+            api::lyrics::lyrics_save_user,
+            api::lyrics::lyrics_clear_user,
+            import::import_parse,
+            import::matcher::import_match_one,
+            import::matcher::import_match_candidates,
+            listening::listening_settings_get,
+            listening::listening_settings_set,
+            listening::listening_upsert,
+            listening::listening_events,
+            listening::listening_delete_range,
+            listening::listening_stats,
+            listening::track_note_get,
+            listening::track_note_set,
+            listening::track_note_delete,
+            listening::search_history_add,
+            listening::search_history_list,
+            listening::search_history_delete,
+            listening::search_history_clear,
 
             // youtube music api
             api::ytmusic::commands::yt_search_tracks,
@@ -362,6 +409,9 @@ pub fn run() {
             // binds
             global_binds::register_global_binds,
             global_binds::unregister_global_binds,
+
+            // smtc
+            smtc::smtc_set_track,
 
             // proxy
             api::soundcloud::proxy_set_custom,
