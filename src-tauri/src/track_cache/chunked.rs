@@ -913,19 +913,25 @@ impl ChunkedStream {
         let clients = crate::track_cache::http::shared().snapshot();
         let client = clients.client.clone();
         let kind = source.unwrap_or_else(|| Source::from_track_id(track_id));
-        // лестница soundcloud одна на поток и полный кэш: здесь только выбор цели
-        let resolver = (kind == Source::Soundcloud).then(|| {
-            StreamResolver::new(ResolveRequest::new(
-                track_id,
-                quality,
-                if warm {
-                    ResolvePurpose::Prefetch
-                } else {
-                    ResolvePurpose::Streaming
-                },
-                true,
-            ))
-        });
+        // лестница одна на поток и полный кэш: soundcloud и yt music идут одним резолвером
+        let purpose = if warm {
+            ResolvePurpose::Prefetch
+        } else {
+            ResolvePurpose::Streaming
+        };
+        let request = ResolveRequest::new(track_id, quality, purpose, true);
+        let resolver = match kind {
+            Source::Soundcloud => StreamResolver::new(request),
+            Source::Ytmusic => {
+                let Some(video_id) = external_id.clone().filter(|id| !id.is_empty()) else {
+                    return Err(StreamOpenError::new(
+                        "source",
+                        format!("нет youtube id для трека {track_id}"),
+                    ));
+                };
+                StreamResolver::ytmusic(request, video_id)
+            }
+        };
         loop {
             if aborted() {
                 return Err(StreamOpenError::new("cancelled", "прогрев отменён"));
@@ -933,50 +939,45 @@ impl ChunkedStream {
             if is_cancelled(track_id) {
                 return Err(StreamOpenError::from("чанковая загрузка отменена".to_string()));
             }
-            let (resolved, candidate) = if let Some(resolver) = &resolver {
-                let resolved = resolver.next().await.map_err(StreamOpenError::from_stream)?;
-                if aborted() {
-                    return Err(StreamOpenError::new("cancelled", "прогрев отменён"));
-                }
-                let token = resolved.token.clone();
-                let label = match &token {
-                    RenewToken::Soundcloud { candidate, .. } => format!(
-                        "{:?} {} {}",
-                        candidate.origin, candidate.protocol, candidate.preset
-                    ),
-                    RenewToken::Ytmusic { .. } => "yt-dlp".to_string(),
-                };
-                match resolved_from_soundcloud_info(
-                    &client,
-                    quality,
-                    resolved.info,
-                    token.clone(),
-                )
-                .await
-                {
-                    Ok(resolved) => (resolved, Some(token)),
-                    Err(message) => {
-                        if aborted() {
-                            return Err(StreamOpenError::new("cancelled", "прогрев отменён"));
-                        }
-                        log::warn!(
-                            "[chunked] {track_id}: кандидат {label} не подготовился: {message}"
-                        );
-                        let error = classify_media_failure(&message);
-                        // сетевая неудача прогрева не должна портить нормальный поток
-                        // для попытки пользователя: кандидат не помечаем битым
-                        if warm && error.fail == StreamFail::Unavailable {
-                            return Err(StreamOpenError::from_stream(error));
-                        }
-                        resolver.mark_failed(&token, error).await;
-                        continue;
+            let resolved = resolver.next().await.map_err(StreamOpenError::from_stream)?;
+            if aborted() {
+                return Err(StreamOpenError::new("cancelled", "прогрев отменён"));
+            }
+            let token = resolved.token.clone();
+            let ok_protocol = resolved.info.protocol.clone();
+            let ok_preset = resolved.info.preset.clone();
+            let label = match &token {
+                RenewToken::Soundcloud { candidate, .. } => format!(
+                    "{:?} {} {}",
+                    candidate.origin, candidate.protocol, candidate.preset
+                ),
+                RenewToken::Ytmusic { origin, .. } => (*origin).to_string(),
+            };
+            let resolved = match resolved_from_soundcloud_info(
+                &client,
+                quality,
+                resolved.info,
+                token.clone(),
+            )
+            .await
+            {
+                Ok(resolved) => resolved,
+                Err(message) => {
+                    if aborted() {
+                        return Err(StreamOpenError::new("cancelled", "прогрев отменён"));
                     }
+                    log::warn!(
+                        "[chunked] {track_id}: кандидат {label} не подготовился: {message}"
+                    );
+                    let error = classify_media_failure(&message);
+                    // сетевая неудача прогрева не должна портить нормальный поток
+                    // для попытки пользователя: кандидат не помечаем битым
+                    if warm && error.fail == StreamFail::Unavailable {
+                        return Err(StreamOpenError::from_stream(error));
+                    }
+                    resolver.mark_failed(&token, error).await;
+                    continue;
                 }
-            } else {
-                (
-                    resolve_ytmusic(&client, track_id, external_id.clone(), quality).await?,
-                    None,
-                )
             };
             let resolved_at = started.elapsed();
             // пока резолвили, тот же трек мог открыть другой вызов: второй поток на
@@ -997,10 +998,24 @@ impl ChunkedStream {
             };
             let fingerprint = partial_fingerprint(&resolved.plan, &resolved.info, resolved.hint);
             let (ranged_init, hls_session) = match &resolved.plan {
-                Plan::Ranged { total, .. } => (
-                    partial::begin_ranged(kind, track_id, quality, fingerprint, *total),
-                    None,
-                ),
+                Plan::Ranged { total, .. } => {
+                    let init =
+                        partial::begin_ranged(kind, track_id, quality, fingerprint, *total);
+                    if let Some(init) = &init {
+                        if !init.ranges.is_empty() {
+                            let bytes: u64 = init
+                                .ranges
+                                .iter()
+                                .map(|(start, end)| end.saturating_sub(*start))
+                                .sum();
+                            log::info!(
+                                "[chunked] {track_id}: partial ranged готово {bytes} байт в {} диапазонах",
+                                init.ranges.len()
+                            );
+                        }
+                    }
+                    (init, None)
+                }
                 Plan::Hls {
                     segments,
                     segment_durations_ms,
@@ -1016,7 +1031,16 @@ impl ChunkedStream {
                         segment_durations_ms.clone(),
                         *duration_ms,
                     ) {
-                        Some(init) => HlsSession::restored(segments.len(), init),
+                        Some(init) => {
+                            let ready = init.slots.iter().filter(|slot| slot.is_some()).count();
+                            if ready > 0 {
+                                log::info!(
+                                    "[chunked] {track_id}: partial hls готово {ready} слотов из {}",
+                                    segments.len()
+                                );
+                            }
+                            HlsSession::restored(segments.len(), init)
+                        }
                         None => HlsSession::new(segments.len()),
                     };
                     (None, Some(Arc::new(session)))
@@ -1055,24 +1079,17 @@ impl ChunkedStream {
                 if aborted() {
                     return Err(StreamOpenError::new("cancelled", "прогрев отменён"));
                 }
-                if let (Some(resolver), Some(token)) = (&resolver, &candidate) {
-                    let label = match token {
-                        RenewToken::Soundcloud { candidate, .. } => format!(
-                            "{:?} {} {}",
-                            candidate.origin, candidate.protocol, candidate.preset
-                        ),
-                        RenewToken::Ytmusic { .. } => "ytmusic".to_string(),
-                    };
-                    log::warn!("[chunked] {track_id}: кандидат {label} не стартовал: {err}");
-                    let error = classify_media_failure(&err);
-                    // сетевая неудача прогрева не должна помечать нормальный поток
-                    if warm && error.fail == StreamFail::Unavailable {
-                        return Err(StreamOpenError::from_stream(error));
-                    }
-                    resolver.mark_failed(token, error).await;
-                    continue;
+                log::warn!("[chunked] {track_id}: кандидат {label} не стартовал: {err}");
+                if aborted() {
+                    return Err(StreamOpenError::new("cancelled", "прогрев отменён"));
                 }
-                return Err(StreamOpenError::from(err));
+                let error = classify_media_failure(&err);
+                // сетевая неудача прогрева не должна помечать нормальный поток
+                if warm && error.fail == StreamFail::Unavailable {
+                    return Err(StreamOpenError::from_stream(error));
+                }
+                resolver.mark_failed(&token, error).await;
+                continue;
             }
             // по этой строке видно, что именно занимает время до звука
             log::info!(
@@ -1080,23 +1097,18 @@ impl ChunkedStream {
                 started.elapsed(),
                 started.elapsed() - resolved_at
             );
-            if let Some(RenewToken::Soundcloud { candidate, .. }) = &candidate {
-                // поток реально стартовал: успешный источник переживает перезапуск
-                crate::stream_availability::record_ok(
-                    "soundcloud",
-                    track_id,
-                    quality.label(),
-                    candidate.origin.cache_label(),
-                    &candidate.protocol,
-                    &candidate.preset,
-                );
-                log::info!(
-                    "[chunked] {track_id}: выбран кандидат {:?} {} {}",
-                    candidate.origin,
-                    candidate.protocol,
-                    candidate.preset
-                );
-            }
+            // поток реально стартовал: успешный источник переживает перезапуск
+            crate::stream_availability::record_ok(
+                kind.as_str(),
+                track_id,
+                quality.label(),
+                token.cache_origin(),
+                &ok_protocol,
+                &ok_preset,
+            );
+            log::info!(
+                "[chunked] {track_id}: выбран кандидат {label}"
+            );
             return Ok(stream);
         }
     }
@@ -2304,6 +2316,9 @@ async fn run_ranged(weak: Weak<Inner>) {
                 });
                 small_first = false;
                 let end = (next + size - 1).min(total - 1);
+                log::debug!(
+                    "[chunked] ranged: сеть за байты {next}..{end} (total {total})"
+                );
                 spawn_range_task(&mut tasks, &inner, &url, next, end, total);
                 next = end + 1;
             }
@@ -2328,6 +2343,9 @@ async fn run_ranged(weak: Weak<Inner>) {
                     });
                     ahead_small_first = false;
                     let end = (ahead_next + size - 1).min(total - 1);
+                    log::debug!(
+                        "[chunked] ranged ahead: сеть за байты {ahead_next}..{end} (total {total})"
+                    );
                     spawn_range_task(&mut ahead_tasks, &inner, &url, ahead_next, end, total);
                     ahead_next = end + 1;
                 }
@@ -2954,13 +2972,16 @@ async fn resolved_from_soundcloud_info(
     info: StreamInfo,
     renewal: RenewToken,
 ) -> Result<Resolved, String> {
-    let hint = if info.preset.starts_with("aac") {
+    let hint = if matches!(renewal, RenewToken::Ytmusic { .. }) || info.preset.starts_with("aac") {
         "aac"
     } else {
         "mp3"
     };
     if info.protocol == "progressive" {
-        let total = probe_total(client, &info.url).await?;
+        let total = match (&renewal, info.content_length.filter(|total| *total > 0)) {
+            (RenewToken::Ytmusic { .. }, Some(total)) => total,
+            _ => probe_total(client, &info.url).await?,
+        };
         if total > MAX_BYTES {
             return Err(format!("файл больше лимита: {total}"));
         }
@@ -2999,47 +3020,6 @@ async fn resolved_from_soundcloud_info(
         total: None,
         segments_total,
         renewal: Some(renewal),
-    })
-}
-
-async fn resolve_ytmusic(
-    client: &Client,
-    track_id: u64,
-    external_id: Option<String>,
-    quality: AudioQuality,
-) -> Result<Resolved, String> {
-    let video_id = external_id
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| format!("нет youtube id для трека {track_id}"))?;
-    let info = match crate::api::ytmusic::player::resolve_stream(&video_id, quality).await {
-        Ok(info) => info,
-        Err(err) => {
-            log::info!("[chunked] {track_id}: innertube не дал поток ({err}), пробую yt-dlp");
-            crate::api::ytmusic::ytdlp::resolve(&video_id, quality)
-                .await
-                .map_err(|err| err.message)?
-        }
-    };
-    let total = match info.content_length.filter(|total| *total > 0) {
-        Some(total) => total,
-        None => probe_total(client, &info.url).await?,
-    };
-    if total > MAX_BYTES {
-        return Err(format!("файл больше лимита: {total}"));
-    }
-    let url = info.url.clone();
-    let itag = info.itag;
-    Ok(Resolved {
-        plan: Plan::Ranged { url, total },
-        info,
-        hint: "aac",
-        total: Some(total),
-        segments_total: 0,
-        renewal: Some(RenewToken::Ytmusic {
-            video_id,
-            quality,
-            itag,
-        }),
     })
 }
 

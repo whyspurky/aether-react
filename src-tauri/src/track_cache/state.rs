@@ -1022,7 +1022,7 @@ impl TrackCacheState {
         }
     }
 
-    // youtube music: прямой url из innertube, если не вышло, внешний yt-dlp
+    // youtube music: общий резолвер innertube и yt-dlp, та же лестница и кэш доступности
     async fn fetch_ytmusic(
         &self,
         track_id: u64,
@@ -1065,32 +1065,44 @@ impl TrackCacheState {
                 downgrade: false,
             });
         }
-
-        let info = match crate::api::ytmusic::player::resolve_stream(video_id, quality).await {
-            Ok(info) => info,
-            Err(err) => {
-                log::info!("[ytmusic] {track_id}: innertube не дал поток ({err}), пробую yt-dlp");
-                crate::api::ytmusic::ytdlp::resolve(video_id, quality)
-                    .await
-                    .map_err(|err| FetchError {
-                        code: "ytmusic",
-                        message: err.message,
-                        downgrade: false,
-                    })?
+        let resolver = StreamResolver::ytmusic(
+            ResolveRequest::new(track_id, quality, ResolvePurpose::FullCache, false),
+            video_id.to_string(),
+        );
+        let mut last_download_error: Option<String> = None;
+        loop {
+            if cancelled() {
+                return Err(FetchError {
+                    code: "cancelled",
+                    message: "загрузка отменена".into(),
+                    downgrade: false,
+                });
             }
-        };
-        if cancelled() {
-            return Err(FetchError {
-                code: "cancelled",
-                message: "загрузка отменена".into(),
-                downgrade: false,
-            });
-        }
-
-        let client = self.http.client();
-        let progress = self.progress_emitter(track_id, "ytmusic", hidden);
-        let download_started = std::time::Instant::now();
-        let (data, duration_ms) =
+            let resolved = match resolver.next().await {
+                Ok(resolved) => resolved,
+                Err(err) => {
+                    if let Some(reason) = block_of(err.fail) {
+                        self.note_blocked(track_id, reason);
+                    }
+                    // и первый url, и yt-dlp не отдались с 403: трек не дергаем пару минут
+                    if last_download_error
+                        .as_deref()
+                        .is_some_and(|err| err.contains("403"))
+                    {
+                        self.note_blocked(track_id, BlockReason::Unreachable);
+                    }
+                    return Err(FetchError {
+                        code: err.code(),
+                        message: err.message,
+                        downgrade: last_download_error.as_deref().is_some_and(downgrade_allowed),
+                    });
+                }
+            };
+            let info = &resolved.info;
+            let origin = resolved.token.cache_origin();
+            let client = self.http.client();
+            let progress = self.progress_emitter(track_id, "ytmusic", hidden);
+            let download_started = std::time::Instant::now();
             match hls::download_ranged(
                 &client,
                 &info.url,
@@ -1100,75 +1112,46 @@ impl TrackCacheState {
             )
             .await
             {
-                Ok(result) => result,
-                Err(err) if err.contains("отменена") => {
-                    return Err(FetchError {
-                        code: "cancelled",
-                        message: err,
-                        downgrade: false,
-                    })
+                Ok((data, duration_ms)) => {
+                    crate::stream_availability::record_ok(
+                        "ytmusic",
+                        track_id,
+                        quality.label(),
+                        origin,
+                        &info.protocol,
+                        &info.preset,
+                    );
+                    self.clear_blocked(track_id);
+                    log::info!(
+                        "[ytmusic] {track_id}: скачано {} байт за {:?}",
+                        data.len(),
+                        download_started.elapsed()
+                    );
+                    return Ok(DownloadedAudio {
+                        data,
+                        stream: Some(info.clone()),
+                        preset: info.preset.clone(),
+                        bitrate: info.bitrate,
+                        source: "ytmusic".into(),
+                        preview: false,
+                        duration_ms,
+                    });
                 }
                 Err(err) => {
-                    // url мог протухнуть или хост перестал отдавать поток: один раз
-                    // перевыпускаем через yt-dlp и качаем заново
-                    log::warn!("[ytmusic] {track_id}: поток не скачался ({err}), пробую yt-dlp");
-                    crate::api::ytmusic::player::invalidate(video_id, quality);
-                    crate::api::ytmusic::ytdlp::invalidate(video_id, quality);
-                    let fallback = crate::api::ytmusic::ytdlp::resolve(video_id, quality)
-                        .await
-                        .map_err(|err| FetchError {
-                            code: "ytmusic",
-                            message: err.message,
-                            downgrade: false,
-                        })?;
-                    if cancelled() {
+                    if cancelled() || err.contains("отменена") {
                         return Err(FetchError {
                             code: "cancelled",
                             message: "загрузка отменена".into(),
                             downgrade: false,
                         });
                     }
-                    let progress = self.progress_emitter(track_id, "ytmusic", hidden);
-                    hls::download_ranged(
-                        &client,
-                        &fallback.url,
-                        &progress,
-                        &cancelled,
-                        fallback.content_length,
-                    )
-                    .await
-                        .map_err(|err| {
-                            let cancelled = err.contains("отменена");
-                            // и первый url, и запасной от yt-dlp не отдались:
-                            // трек не дергаем пару минут, иначе чанковый поток и
-                            // обычная загрузка крутят yt-dlp по кругу
-                            if !cancelled && err.contains("403") {
-                                self.note_blocked(track_id, BlockReason::Unreachable);
-                            }
-                            FetchError {
-                                code: if cancelled { "cancelled" } else { "network" },
-                                message: err.clone(),
-                                // 403 значит протух url, а не полоса: качество не режем
-                                downgrade: downgrade_allowed(&err),
-                            }
-                        })?
+                    log::warn!("[ytmusic] {track_id}: кандидат {origin} не скачался: {err}");
+                    let error = classify_media_failure(&err);
+                    last_download_error = Some(err);
+                    resolver.mark_failed(&resolved.token, error).await;
                 }
-            };
-
-        log::info!(
-            "[ytmusic] {track_id}: скачано {} байт за {:?}",
-            data.len(),
-            download_started.elapsed()
-        );
-        Ok(DownloadedAudio {
-            data,
-            stream: Some(info.clone()),
-            preset: info.preset,
-            bitrate: info.bitrate,
-            source: "ytmusic".into(),
-            preview: false,
-            duration_ms,
-        })
+            }
+        }
     }
 
     async fn fetch_soundcloud(

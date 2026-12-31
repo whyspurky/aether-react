@@ -137,6 +137,8 @@ pub enum RenewToken {
         video_id: String,
         quality: AudioQuality,
         itag: Option<u32>,
+        // кто дал url: innertube или yt-dlp, для кэша доступности
+        origin: &'static str,
     },
 }
 
@@ -145,6 +147,13 @@ impl RenewToken {
         match self {
             RenewToken::Soundcloud { track_id, .. } => Some(*track_id),
             RenewToken::Ytmusic { .. } => None,
+        }
+    }
+
+    pub fn cache_origin(&self) -> &'static str {
+        match self {
+            RenewToken::Soundcloud { candidate, .. } => candidate.origin.cache_label(),
+            RenewToken::Ytmusic { origin, .. } => origin,
         }
     }
 }
@@ -270,6 +279,11 @@ struct LadderState {
     anon: Vec<StreamInfo>,
     anon_index: usize,
     ytdlp_tried: bool,
+    // yt music: innertube, затем yt-dlp; после ошибки скачивания идем на следующую ступень
+    ytmusic_innertube_tried: bool,
+    ytmusic_ytdlp_tried: bool,
+    ytmusic_innertube_fail: Option<StreamError>,
+    ytmusic_ytdlp_fail: Option<StreamError>,
     // превью придерживаем до конца: полный формат из anon лучше 30 секунд из primary
     deferred_preview: Vec<LadderCandidate>,
     last_failure: Option<StreamError>,
@@ -288,6 +302,10 @@ impl LadderState {
             anon: Vec::new(),
             anon_index: 0,
             ytdlp_tried: false,
+            ytmusic_innertube_tried: false,
+            ytmusic_ytdlp_tried: false,
+            ytmusic_innertube_fail: None,
+            ytmusic_ytdlp_fail: None,
             deferred_preview: Vec::new(),
             last_failure: None,
             fallback_fail: None,
@@ -303,23 +321,35 @@ pub struct StreamResolver {
     started_at: i64,
     // подсказка о прошлом резолве читается один раз при создании лестницы
     hint: Option<availability::StreamRecord>,
+    // Some значит источник yt music с отдельным video id
+    ytmusic_video_id: Option<String>,
     state: tokio::sync::Mutex<LadderState>,
 }
 
 impl StreamResolver {
     pub fn new(request: ResolveRequest) -> Self {
+        Self::create(request, None)
+    }
+
+    pub fn ytmusic(request: ResolveRequest, video_id: impl Into<String>) -> Self {
+        Self::create(request, Some(video_id.into()))
+    }
+
+    fn create(request: ResolveRequest, ytmusic_video_id: Option<String>) -> Self {
         let policy = request.policy();
-        let hint = availability::lookup_stream(
-            "soundcloud",
-            request.track_id,
-            request.quality.label(),
-        );
+        let source = if ytmusic_video_id.is_some() {
+            "ytmusic"
+        } else {
+            "soundcloud"
+        };
+        let hint = availability::lookup_stream(source, request.track_id, request.quality.label());
         Self {
             track_id: request.track_id,
             quality: request.quality,
             policy,
             started_at: availability::started_at_ms(),
             hint,
+            ytmusic_video_id,
             state: tokio::sync::Mutex::new(LadderState::new()),
         }
     }
@@ -343,7 +373,10 @@ impl StreamResolver {
                         return Err(StreamError::new(fail, message));
                     }
                 }
-                if hint.status == "ok" && hint.origin.as_deref() == Some("ytdlp") {
+                if self.ytmusic_video_id.is_none()
+                    && hint.status == "ok"
+                    && hint.origin.as_deref() == Some("ytdlp")
+                {
                     // в прошлый раз помог только yt-dlp: не тратим время на primary и anon
                     state.ytdlp_tried = true;
                     match crate::api::ytmusic::ytdlp::resolve_soundcloud(self.track_id, self.quality)
@@ -386,6 +419,21 @@ impl StreamResolver {
                 }
             }
         }
+        if let Some(video_id) = self.ytmusic_video_id.as_deref() {
+            return match next_ytmusic(&mut state, self.track_id, video_id, self.quality).await {
+                Ok(resolved) => Ok(resolved),
+                Err(err) => {
+                    availability::record_unavailable(
+                        "ytmusic",
+                        self.track_id,
+                        self.quality.label(),
+                        self.started_at,
+                        &err,
+                    );
+                    Err(err)
+                }
+            };
+        }
         let candidate =
             next_soundcloud(&mut state, self.track_id, self.quality, self.policy).await;
         match candidate {
@@ -413,16 +461,93 @@ impl StreamResolver {
 
     // упавший кандидат уходит в общий кулдаун, а причина остаётся следующему вызову
     pub async fn mark_failed(&self, token: &RenewToken, error: ResolveError) {
-        if let RenewToken::Soundcloud { candidate, .. } = token {
-            mark_candidate_failed(
+        let mut ytmusic_origin = None;
+        match token {
+            RenewToken::Soundcloud { candidate, .. } => mark_candidate_failed(
                 self.track_id,
                 self.quality,
                 candidate,
                 error.clone(),
                 self.started_at,
-            );
+            ),
+            RenewToken::Ytmusic {
+                video_id,
+                quality,
+                origin,
+                ..
+            } => {
+                // url мог протухнуть: следующий шаг лестницы получает свежую ссылку
+                crate::api::ytmusic::player::invalidate(video_id, *quality);
+                crate::api::ytmusic::ytdlp::invalidate(video_id, *quality);
+                availability::mark_suspect(
+                    "ytmusic",
+                    self.track_id,
+                    self.quality.label(),
+                    self.started_at,
+                    &error.message,
+                );
+                ytmusic_origin = Some(*origin);
+            }
         }
-        self.state.lock().await.last_failure = Some(error);
+        let mut state = self.state.lock().await;
+        match ytmusic_origin {
+            Some("ytdlp") => state.ytmusic_ytdlp_fail = Some(error.clone()),
+            Some(_) => state.ytmusic_innertube_fail = Some(error.clone()),
+            None => {}
+        }
+        state.last_failure = Some(error);
+    }
+}
+
+// yt music: innertube, затем yt-dlp; повторы после ошибки скачивания идут по той же
+// лестнице, что и soundcloud
+async fn next_ytmusic(
+    state: &mut LadderState,
+    track_id: u64,
+    video_id: &str,
+    quality: AudioQuality,
+) -> Result<ResolvedStream, ResolveError> {
+    if !state.ytmusic_innertube_tried {
+        state.ytmusic_innertube_tried = true;
+        match crate::api::ytmusic::player::resolve_stream(video_id, quality).await {
+            Ok(info) => return Ok(ytmusic_resolved(info, video_id, quality, "innertube")),
+            Err(err) => {
+                log::info!("[stream] {track_id}: innertube не дал поток ({err}), пробую yt-dlp");
+                state.ytmusic_innertube_fail = Some(err);
+            }
+        }
+    }
+    if !state.ytmusic_ytdlp_tried {
+        state.ytmusic_ytdlp_tried = true;
+        match crate::api::ytmusic::ytdlp::resolve(video_id, quality).await {
+            Ok(info) => return Ok(ytmusic_resolved(info, video_id, quality, "ytdlp")),
+            Err(err) => {
+                log::info!("[stream] {track_id}: yt-dlp не дал поток: {err}");
+                state.ytmusic_ytdlp_fail = Some(err);
+            }
+        }
+    }
+    Err(final_soundcloud_error(
+        state.ytmusic_innertube_fail.take(),
+        state.ytmusic_ytdlp_fail.take(),
+    ))
+}
+
+fn ytmusic_resolved(
+    info: StreamInfo,
+    video_id: &str,
+    quality: AudioQuality,
+    origin: &'static str,
+) -> ResolvedStream {
+    let itag = info.itag;
+    ResolvedStream {
+        info,
+        token: RenewToken::Ytmusic {
+            video_id: video_id.to_string(),
+            quality,
+            itag,
+            origin,
+        },
     }
 }
 
@@ -578,6 +703,7 @@ pub async fn renew(token: &RenewToken) -> Result<StreamInfo, ResolveError> {
             video_id,
             quality,
             itag,
+            ..
         } => {
             crate::api::ytmusic::player::invalidate(video_id, *quality);
             crate::api::ytmusic::ytdlp::invalidate(video_id, *quality);
@@ -785,6 +911,86 @@ mod tests {
 
         let only_fallback = final_soundcloud_error(None, Some(StreamError::other("This video is DRM protected")));
         assert_eq!(only_fallback.fail, StreamFail::Encrypted);
+    }
+
+    #[tokio::test]
+    async fn ytmusic_fatal_availability_hint_skips_network() {
+        let dir = std::env::temp_dir().join(format!(
+            "aether-resolver-ytmusic-availability-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir).unwrap();
+        crate::stream_availability::init(&db);
+        let video_id = "aether-missing-video";
+        let track_id = crate::api::core::source::yt_track_id(video_id);
+        crate::stream_availability::record_unavailable(
+            "ytmusic",
+            track_id,
+            "best",
+            crate::stream_availability::started_at_ms(),
+            &StreamError::geo("трек недоступен в регионе"),
+        );
+        let resolver = StreamResolver::ytmusic(
+            ResolveRequest::new(track_id, AudioQuality::Best, ResolvePurpose::Streaming, true),
+            video_id,
+        );
+        let started = Instant::now();
+        let error = resolver
+            .next()
+            .await
+            .expect_err("фатальный отказ ytmusic из кэша должен вернуться сразу");
+        assert_eq!(error.fail, StreamFail::Geo);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        drop(db);
+    }
+
+    #[tokio::test]
+    async fn ytmusic_live_failure_marks_availability_suspect() {
+        let dir = std::env::temp_dir().join(format!(
+            "aether-resolver-ytmusic-suspect-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir).unwrap();
+        crate::stream_availability::init(&db);
+        let video_id = "aether-suspect-video";
+        let track_id = crate::api::core::source::yt_track_id(video_id);
+        let quality = AudioQuality::Medium;
+        crate::stream_availability::record_ok(
+            "ytmusic",
+            track_id,
+            quality.label(),
+            "innertube",
+            "progressive",
+            "aac_140k",
+        );
+        let resolver = StreamResolver::ytmusic(
+            ResolveRequest::new(track_id, quality, ResolvePurpose::FullCache, false),
+            video_id,
+        );
+        let before =
+            crate::stream_availability::lookup_stream("ytmusic", track_id, quality.label())
+                .expect("запись ytmusic ok должна быть видна");
+        assert_eq!(before.status, "ok");
+        let token = RenewToken::Ytmusic {
+            video_id: video_id.to_string(),
+            quality,
+            itag: Some(140),
+            origin: "innertube",
+        };
+        assert_eq!(token.cache_origin(), "innertube");
+        resolver
+            .mark_failed(&token, StreamError::other("http 403"))
+            .await;
+        assert!(
+            crate::stream_availability::lookup_stream("ytmusic", track_id, quality.label())
+                .is_none(),
+            "живой отказ ytmusic должен снять ok-подсказку"
+        );
+        drop(db);
     }
 
     #[test]
