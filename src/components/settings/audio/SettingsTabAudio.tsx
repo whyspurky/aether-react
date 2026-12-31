@@ -265,6 +265,7 @@ export function SettingsTabAudio({ section }: { section: AudioSection }) {
   const setGaplessStrength = useStore((s) => s.setGaplessStrength);
   const autoplaySimilar = useStore((s) => s.player.autoplaySimilar);
   const setAutoplaySimilar = useStore((s) => s.setAutoplaySimilar);
+  // временно не используется: настройка лирики убрана из ui, стор и бекенд сохранены
   const [devices, setDevices] = useState<
     { id: string; name: string; detail: string; isDefault: boolean }[]
   >([]);
@@ -564,6 +565,7 @@ export function SettingsTabAudio({ section }: { section: AudioSection }) {
           />
         </div>
 
+        {/* временно не используется: тумблер текста песни убран из ui, lyricsEnabled остаётся в сторе */}
         <div>
           <SettingsRow
             icon="copy"

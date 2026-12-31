@@ -103,6 +103,8 @@ export interface PlayerSlice {
     discovery: RecDiscovery;
     // выбранный стиль волны: жанр из вкуса, null значит авто
     waveStyle: string | null;
+    // временно не используется в ui: лирика выключена по умолчанию, логика сохранена
+    lyricsEnabled: boolean;
   };
   preload: {
     isPreloading: boolean;
@@ -128,6 +130,7 @@ export interface PlayerSlice {
   setAutoplaySimilar: (value: boolean) => void;
   setDiscovery: (value: RecDiscovery) => void;
   setWaveStyle: (value: string | null) => void;
+  setLyricsEnabled: (value: boolean) => void;
   startRadio: (track: Track) => Promise<void>;
   preloadMoreTracks: (force?: boolean) => Promise<boolean>;
 }
@@ -320,6 +323,7 @@ export const createPlayerSlice: SliceCreator<PlayerSlice> = (set, get) => ({
     autoplaySimilar: true,
     discovery: 'balanced' as const,
     waveStyle: null,
+    lyricsEnabled: false,
   },
   preload: {
     isPreloading: false,
@@ -1439,6 +1443,9 @@ if (isCurrent) {
 
   setWaveStyle: (waveStyle: string | null) =>
     set((s) => ({ player: { ...s.player, waveStyle } })),
+
+  setLyricsEnabled: (lyricsEnabled: boolean) =>
+    set((s) => ({ player: { ...s.player, lyricsEnabled } })),
 
   startRadio: async (track: Track) => {
     const state = get();

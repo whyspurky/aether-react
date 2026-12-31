@@ -501,6 +501,7 @@ export const useStore = create<RootState>()(
           autoplaySimilar: s.player.autoplaySimilar,
           discovery: s.player.discovery,
           waveStyle: s.player.waveStyle,
+          lyricsEnabled: s.player.lyricsEnabled,
         },
         recs: {
           wave: { ...s.recs.wave, loading: false, error: null },
