@@ -99,9 +99,19 @@ export function usePlaylistMenu(onDeleteRequest: (playlist: Playlist) => void) {
           onClick: () => navigate(`/library/${playlist.id}?edit=1`),
         },
         {
-          label: 'в файл',
+          label: 'в m3u8',
           icon: 'download',
-          onClick: () => exportPlaylistFile(playlist),
+          onClick: () => exportPlaylistFile(playlist, 'm3u8'),
+        },
+        {
+          label: 'в csv',
+          icon: 'download',
+          onClick: () => exportPlaylistFile(playlist, 'csv'),
+        },
+        {
+          label: 'в json',
+          icon: 'download',
+          onClick: () => exportPlaylistFile(playlist, 'json'),
         },
         {
           label: 'удалить',
