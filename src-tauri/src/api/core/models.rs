@@ -72,6 +72,9 @@ pub struct Track {
     pub duration: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artwork_url: Option<String>,
+    // json с пиками волны лежит на wave.sndcdn.com; нужен только ui waveform
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waveform_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<User>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,6 +94,24 @@ pub struct Track {
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Comment {
+    #[serde(deserialize_with = "required_id")]
+    pub id: u64,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, deserialize_with = "lenient_u64", skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<u64>,
+    #[serde(default, deserialize_with = "lenient_u64", skip_serializing_if = "Option::is_none")]
+    pub track_id: Option<u64>,
+    #[serde(default, deserialize_with = "lenient_u64", skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<User>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

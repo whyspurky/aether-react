@@ -6,7 +6,7 @@ use tauri::Manager;
 
 use crate::api::core::error::ApiError;
 use crate::api::core::http::{apply_all, get_proxy_status, http, http_alt, ProxyConfig};
-use crate::api::core::models::{parse_items, FeedItem, Page, Playlist, Repost, Track, User};
+use crate::api::core::models::{parse_items, Comment, FeedItem, Page, Playlist, Repost, Track, User};
 use super::client::{fetch_retry, fetch_retry_auth};
 use super::{client_id, BASE_URL};
 
@@ -92,7 +92,7 @@ fn page_or_array(data: Value, limit: u32) -> Value {
 // tag_list, visuals, badges, track_authorization) весит больше нужного в 6 раз
 // и живет в heap рендерера и в сторе до конца сессии
 const TRACK_KEYS: &[&str] = &[
-    "id", "title", "permalink_url", "duration", "artwork_url", "streamable",
+    "id", "title", "permalink_url", "duration", "artwork_url", "waveform_url", "streamable",
     "access", "policy", "playback_count", "genre", "created_at", "user",
 ];
 const USER_KEYS: &[&str] = &[
@@ -527,6 +527,412 @@ pub async fn search_playlists(query: String, limit: u32, offset: u32) -> Result<
     Ok(page_of(data, limit))
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SelectionItem {
+    pub kind: String,
+    pub id: Option<u64>,
+    pub urn: Option<String>,
+    pub title: String,
+    pub description: Option<String>,
+    pub artwork_url: Option<String>,
+    pub permalink_url: Option<String>,
+    pub track_count: Option<u64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SelectionShelf {
+    pub urn: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub items: Vec<SelectionItem>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SystemPlaylist {
+    pub urn: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub artwork_url: Option<String>,
+    pub permalink_url: Option<String>,
+    pub tracks: Vec<Track>,
+}
+
+fn text_field(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+fn selection_item(value: &Value) -> Option<SelectionItem> {
+    let kind = value.get("kind")?.as_str()?.to_string();
+    if kind != "playlist" && kind != "system-playlist" {
+        return None;
+    }
+    let title = text_field(value, "title")?;
+    let artwork = text_field(value, "artwork_url")
+        .or_else(|| text_field(value, "calculated_artwork_url"));
+    let track_count = value
+        .get("track_count")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            value
+                .get("tracks")
+                .and_then(Value::as_array)
+                .map(|items| items.len() as u64)
+        });
+    Some(SelectionItem {
+        kind,
+        id: value.get("id").and_then(Value::as_u64),
+        urn: text_field(value, "urn"),
+        title,
+        description: text_field(value, "description"),
+        artwork_url: artwork,
+        permalink_url: text_field(value, "permalink_url"),
+        track_count,
+    })
+}
+
+fn selection_shelf(value: &Value) -> Option<SelectionShelf> {
+    let urn = text_field(value, "urn")?;
+    let title = text_field(value, "title")?;
+    let items = value
+        .pointer("/items/collection")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(selection_item).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if items.is_empty() {
+        return None;
+    }
+    Some(SelectionShelf {
+        urn,
+        title,
+        description: text_field(value, "description"),
+        items,
+    })
+}
+
+// полка подборок soundcloud: обычные плейлисты и системные списки без своей волны
+#[tauri::command]
+pub async fn get_mixed_selections(limit: Option<u32>) -> Result<Vec<SelectionShelf>, String> {
+    let limit = clamp_limit(limit, 16, 16);
+    let url = format!(
+        "{}/mixed-selections?client_id={}&limit={}",
+        BASE_URL,
+        client_id(),
+        limit
+    );
+    let data = cached_json(&url, LIST_TTL).await?;
+    Ok(data
+        .get("collection")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(selection_shelf).collect())
+        .unwrap_or_default())
+}
+
+fn valid_system_urn(urn: &str) -> bool {
+    urn.starts_with("soundcloud:system-playlists:")
+        && urn.len() <= 256
+        && urn
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ':' | '-' | '_'))
+}
+
+#[tauri::command]
+pub async fn get_system_playlist(urn: String) -> Result<SystemPlaylist, String> {
+    let urn = urn.trim().to_string();
+    if !valid_system_urn(&urn) {
+        return Err("некорректный urn системного плейлиста".into());
+    }
+    let url = format!(
+        "{}/system-playlists/{}?client_id={}&representation=full",
+        BASE_URL,
+        urlencoding::encode(&urn),
+        client_id()
+    );
+    let data = cached_json(&url, PROFILE_TTL).await?;
+    let ids = playlist_track_ids(&data).unwrap_or_default();
+    let secret = data
+        .get("secret_token")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty());
+    let tracks = hydrate_tracks(&ids, secret).await;
+    Ok(SystemPlaylist {
+        urn,
+        title: text_field(&data, "title").unwrap_or_default(),
+        description: text_field(&data, "description"),
+        artwork_url: text_field(&data, "artwork_url")
+            .or_else(|| text_field(&data, "calculated_artwork_url")),
+        permalink_url: text_field(&data, "permalink_url"),
+        tracks,
+    })
+}
+
+async fn hydrate_tracks(ids: &[u64], secret: Option<&str>) -> Vec<Track> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let urls: Vec<String> = ids
+        .chunks(TRACKS_CHUNK_SIZE)
+        .map(|chunk| {
+            let ids_str = chunk
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            playlist_tracks_url(&ids_str, &client_id(), None, secret)
+        })
+        .collect();
+    let results: Vec<_> = stream::iter(urls)
+        .map(|url| async move { cached_json(&url, LIST_TTL).await.map_err(ApiError::Other) })
+        .buffered(4)
+        .collect()
+        .await;
+    let mut all = Vec::new();
+    let mut seen = HashSet::new();
+    for data in results.into_iter().flatten() {
+        let (tracks, _) = parse_items::<Track>(data);
+        for track in tracks {
+            if seen.insert(track.id) {
+                all.push(track);
+            }
+        }
+    }
+    all
+}
+
+// ссылку на трек принимаем только с публичного домена soundcloud, не с api/cdn
+fn soundcloud_track_link(input: &str) -> Option<String> {
+    let raw = input.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(raw).ok().or_else(|| {
+        let lower = raw.to_ascii_lowercase();
+        [
+            "soundcloud.com/",
+            "www.soundcloud.com/",
+            "m.soundcloud.com/",
+            "on.soundcloud.com/",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+        .then(|| url::Url::parse(&format!("https://{raw}")).ok())
+        .flatten()
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host == "api.soundcloud.com" || host == "api-v2.soundcloud.com" {
+        return None;
+    }
+    if host != "soundcloud.com" && !host.ends_with(".soundcloud.com") {
+        return None;
+    }
+    let has_path = parsed
+        .path_segments()
+        .map_or(false, |mut segments| segments.any(|part| !part.is_empty()));
+    has_path.then(|| parsed.to_string())
+}
+
+#[tauri::command]
+pub async fn resolve_track_url(url: String) -> Result<Track, String> {
+    let link = soundcloud_track_link(&url).ok_or("нужна публичная ссылка на трек soundcloud")?;
+    let api = format!(
+        "{}/resolve?client_id={}&url={}",
+        BASE_URL,
+        client_id(),
+        urlencoding::encode(&link)
+    );
+    let data = fetch_retry(&api).await.map_err(|e| e.to_string())?;
+    if data.get("kind").and_then(Value::as_str) != Some("track") {
+        return Err("ссылка ведет не на трек".into());
+    }
+    serde_json::from_value(data).map_err(|e| format!("resolve_track_url: {e}"))
+}
+
+// пики волны лежат на wave.sndcdn.com отдельным json: тянем через наш пул,
+// чтобы прокси, таймаут и кэш работали как у остального api
+#[tauri::command]
+pub async fn get_waveform(url: String) -> Result<Vec<u32>, String> {
+    let parsed = url::Url::parse(url.trim()).map_err(|_| "некорректная ссылка волны".to_string())?;
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some("wave.sndcdn.com")
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("ссылка волны должна быть с wave.sndcdn.com".into());
+    }
+    if !parsed.path().ends_with(".json") {
+        return Err("ссылка волны должна вести на json".into());
+    }
+    let data = cached_json(parsed.as_str(), PROFILE_TTL).await?;
+    let samples = data
+        .get("samples")
+        .and_then(Value::as_array)
+        .ok_or("в ответе волны нет samples")?;
+    if samples.is_empty() || samples.len() > 8192 {
+        return Err("недопустимая длина волны".into());
+    }
+    Ok(samples
+        .iter()
+        .filter_map(|value| value.as_u64().map(|n| n.min(u32::MAX as u64) as u32))
+        .collect())
+}
+
+#[tauri::command]
+pub async fn search_albums(
+    query: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Page<Playlist>, String> {
+    let limit = clamp_limit(limit, 12, 50);
+    let offset = offset.unwrap_or(0);
+    let url = format!(
+        "{}/search/albums?client_id={}&q={}&limit={}&offset={}&linked_partitioning=1",
+        BASE_URL,
+        client_id(),
+        urlencoding::encode(&query),
+        limit,
+        offset
+    );
+    let data = page_or_array(cached_json(&url, SEARCH_TTL).await?, limit);
+    Ok(page_of(data, limit))
+}
+
+#[tauri::command]
+pub async fn get_user_followers(
+    user_id: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Page<User>, String> {
+    let limit = clamp_limit(limit, ARTIST_PAGE_LIMIT, 100);
+    let offset = offset.unwrap_or(0);
+    let url = format!(
+        "{}/users/{}/followers?client_id={}&limit={}&offset={}&linked_partitioning=1",
+        BASE_URL,
+        urlencoding::encode(&user_id),
+        client_id(),
+        limit,
+        offset
+    );
+    let data = page_or_array(cached_json(&url, LIST_TTL).await?, limit);
+    Ok(page_of(data, limit))
+}
+
+#[tauri::command]
+pub async fn get_user_followings(
+    user_id: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Page<User>, String> {
+    let limit = clamp_limit(limit, ARTIST_PAGE_LIMIT, 100);
+    let offset = offset.unwrap_or(0);
+    let url = format!(
+        "{}/users/{}/followings?client_id={}&limit={}&offset={}&linked_partitioning=1",
+        BASE_URL,
+        urlencoding::encode(&user_id),
+        client_id(),
+        limit,
+        offset
+    );
+    let data = page_or_array(cached_json(&url, LIST_TTL).await?, limit);
+    Ok(page_of(data, limit))
+}
+
+async fn comments_page(path: &str, limit: Option<u32>, offset: Option<u32>) -> Result<Page<Comment>, String> {
+    let limit = clamp_limit(limit, 20, 100);
+    let offset = offset.unwrap_or(0);
+    // без явного threaded=0 soundcloud отвечает 400, даже если ветки не нужны
+    let url = format!(
+        "{}/{path}/comments?client_id={}&limit={}&offset={}&threaded=0&linked_partitioning=1",
+        BASE_URL,
+        client_id(),
+        limit,
+        offset
+    );
+    let data = page_or_array(cached_json(&url, LIST_TTL).await?, limit);
+    Ok(page_of(data, limit))
+}
+
+#[tauri::command]
+pub async fn get_track_comments(
+    track_id: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Page<Comment>, String> {
+    comments_page(&format!("tracks/{}", urlencoding::encode(&track_id)), limit, offset).await
+}
+
+#[tauri::command]
+pub async fn get_user_comments(
+    user_id: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Page<Comment>, String> {
+    comments_page(&format!("users/{}", urlencoding::encode(&user_id)), limit, offset).await
+}
+
+fn id_list(data: Value) -> Vec<u64> {
+    let items = data.get("collection").cloned().unwrap_or(data);
+    items
+        .as_array()
+        .map(|array| {
+            array
+                .iter()
+                .filter_map(|item| {
+                    item.as_u64()
+                        .or_else(|| item.get("id").and_then(Value::as_u64))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+// серверная история прослушиваний: локальная первична, эта только подмешивается
+#[tauri::command]
+pub async fn my_play_history(limit: Option<u32>) -> Result<Page<Track>, String> {
+    let limit = clamp_limit(limit, 50, 100);
+    let url = format!(
+        "{}/me/play-history/tracks?client_id={}&limit={}&linked_partitioning=1",
+        BASE_URL,
+        client_id(),
+        limit
+    );
+    let data = fetch_retry_auth(&url).await.map_err(|e| e.to_string())?;
+    Ok(page_of(page_or_array(data, limit), limit))
+}
+
+#[tauri::command]
+pub async fn my_followings_ids(limit: Option<u32>) -> Result<Vec<u64>, String> {
+    let limit = clamp_limit(limit, 100, 1000);
+    let url = format!(
+        "{}/me/followings/ids?client_id={}&limit={}",
+        BASE_URL,
+        client_id(),
+        limit
+    );
+    let data = fetch_retry_auth(&url).await.map_err(|e| e.to_string())?;
+    Ok(id_list(data))
+}
+
+#[tauri::command]
+pub async fn my_track_likes_ids(limit: Option<u32>) -> Result<Vec<u64>, String> {
+    let limit = clamp_limit(limit, 100, 1000);
+    let url = format!(
+        "{}/me/track_likes/ids?client_id={}&limit={}",
+        BASE_URL,
+        client_id(),
+        limit
+    );
+    let data = fetch_retry_auth(&url).await.map_err(|e| e.to_string())?;
+    Ok(id_list(data))
+}
+
 fn clamp_limit(limit: Option<u32>, fallback: u32, max: u32) -> u32 {
     limit.unwrap_or(fallback).clamp(1, max)
 }
@@ -940,6 +1346,7 @@ mod tests {
         assert!(track.get("track_authorization").is_none());
         assert_eq!(track["id"], 1);
         assert_eq!(track["artwork_url"], "a");
+        assert_eq!(track["waveform_url"], "w");
         assert_eq!(track["user"]["username"], "u");
         assert_eq!(track["user"]["followers_count"], 10);
         assert_eq!(track["user"]["description"], "bio");
@@ -1003,6 +1410,57 @@ mod tests {
         );
         let public = playlist_tracks_url("1,2", "cid", Some("77"), None);
         assert_eq!(public, format!("{}/tracks?ids=1,2&client_id=cid", BASE_URL));
+    }
+
+    #[test]
+    fn track_link_accepts_only_public_soundcloud_pages() {
+        assert_eq!(
+            soundcloud_track_link("https://soundcloud.com/artist/track"),
+            Some("https://soundcloud.com/artist/track".to_string())
+        );
+        assert!(soundcloud_track_link("soundcloud.com/artist/track").is_some());
+        assert!(soundcloud_track_link("https://on.soundcloud.com/abc").is_some());
+        assert_eq!(soundcloud_track_link("https://api.soundcloud.com/tracks/1"), None);
+        assert_eq!(soundcloud_track_link("https://api-v2.soundcloud.com/tracks/1"), None);
+        assert_eq!(soundcloud_track_link("https://soundcloud.com"), None);
+        assert_eq!(soundcloud_track_link("https://evil.example/soundcloud.com/a"), None);
+        assert_eq!(soundcloud_track_link("javascript:alert(1)"), None);
+    }
+
+    #[test]
+    fn mixed_selection_maps_playlists_and_system_lists() {
+        let shelf = json!({
+            "urn": "soundcloud:selections:buzzing",
+            "title": "Artists to watch out for",
+            "description": "d",
+            "items": {
+                "collection": [
+                    { "kind": "playlist", "id": 7, "title": "P", "artwork_url": "a", "track_count": 5 },
+                    { "kind": "system-playlist", "urn": "soundcloud:system-playlists:x:y", "title": "S", "calculated_artwork_url": "b", "tracks": [1, 2] },
+                    { "kind": "track", "id": 9, "title": "skip" },
+                    { "kind": "playlist", "id": 8, "title": "" }
+                ]
+            }
+        });
+        let shelf = selection_shelf(&shelf).unwrap();
+        assert_eq!(shelf.items.len(), 2);
+        assert_eq!(shelf.items[0].kind, "playlist");
+        assert_eq!(shelf.items[0].id, Some(7));
+        assert_eq!(shelf.items[1].kind, "system-playlist");
+        assert_eq!(shelf.items[1].urn.as_deref(), Some("soundcloud:system-playlists:x:y"));
+        assert_eq!(shelf.items[1].artwork_url.as_deref(), Some("b"));
+        assert_eq!(shelf.items[1].track_count, Some(2));
+    }
+
+    #[test]
+    fn system_playlist_urn_and_id_list_are_validated() {
+        assert!(valid_system_urn("soundcloud:system-playlists:trending-by-genre:trap"));
+        assert!(!valid_system_urn("soundcloud:playlists:1"));
+        assert!(!valid_system_urn("soundcloud:system-playlists:x/../y"));
+        assert!(!valid_system_urn(""));
+        assert_eq!(id_list(json!([1, "2", 3])), vec![1, 3]);
+        assert_eq!(id_list(json!({"collection": [{"id": 4}, 5]})), vec![4, 5]);
+        assert!(id_list(json!({"collection": []})).is_empty());
     }
 
     // живая проверка команды проверки ключа, гонять вручную: cargo test --lib -- --ignored

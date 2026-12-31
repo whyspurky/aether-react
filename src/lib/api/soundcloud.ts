@@ -1,6 +1,24 @@
 import { invokeCmd, invokeCmdStrict } from './client';
-import { parseList, parseOne, playlistSchema, trackSchema, userSchema, feedItemSchema } from './schemas';
-import type { FeedItem, Track, User, Playlist } from '@store/types';
+import {
+  parseList,
+  parseOne,
+  playlistSchema,
+  trackSchema,
+  userSchema,
+  feedItemSchema,
+  commentSchema,
+  selectionShelfSchema,
+  systemPlaylistSchema,
+} from './schemas';
+import type {
+  FeedItem,
+  Track,
+  User,
+  Playlist,
+  ScComment,
+  SelectionShelf,
+  SystemPlaylist,
+} from '@store/types';
 
 export interface ArtistSectionResult<T> {
   items: T[];
@@ -167,5 +185,90 @@ export const soundcloudApi = {
       hasMore: Boolean(data?.has_more),
       cursor: data?.next_cursor ?? null,
     };
+  },
+
+  searchAlbums: async (query: string, limit = 12, offset = 0): Promise<Playlist[]> => {
+    if (!query.trim()) return [];
+    const data = await invokeCmdStrict<PagePayload>('search_albums', { query, limit, offset });
+    return parseList(playlistSchema, data?.collection);
+  },
+
+  getUserFollowers: async (userId: number, limit = 30, offset = 0): Promise<ArtistSectionResult<User>> => {
+    const data = await invokeCmdStrict<PagePayload>('get_user_followers', { userId: String(userId), limit, offset });
+    return {
+      items: parseList(userSchema, data?.collection),
+      hasMore: Boolean(data?.has_more),
+      count: typeof data?.count === 'number' ? data.count : undefined,
+      cursor: data?.next_cursor ?? undefined,
+    };
+  },
+
+  getUserFollowings: async (userId: number, limit = 30, offset = 0): Promise<ArtistSectionResult<User>> => {
+    const data = await invokeCmdStrict<PagePayload>('get_user_followings', { userId: String(userId), limit, offset });
+    return {
+      items: parseList(userSchema, data?.collection),
+      hasMore: Boolean(data?.has_more),
+      count: typeof data?.count === 'number' ? data.count : undefined,
+      cursor: data?.next_cursor ?? undefined,
+    };
+  },
+
+  getTrackComments: async (trackId: number, limit = 20, offset = 0): Promise<ArtistSectionResult<ScComment>> => {
+    const data = await invokeCmdStrict<PagePayload>('get_track_comments', { trackId: String(trackId), limit, offset });
+    return {
+      items: parseList(commentSchema, data?.collection),
+      hasMore: Boolean(data?.has_more),
+      count: typeof data?.count === 'number' ? data.count : undefined,
+      cursor: data?.next_cursor ?? undefined,
+    };
+  },
+
+  getUserComments: async (userId: number, limit = 20, offset = 0): Promise<ArtistSectionResult<ScComment>> => {
+    const data = await invokeCmdStrict<PagePayload>('get_user_comments', { userId: String(userId), limit, offset });
+    return {
+      items: parseList(commentSchema, data?.collection),
+      hasMore: Boolean(data?.has_more),
+      count: typeof data?.count === 'number' ? data.count : undefined,
+      cursor: data?.next_cursor ?? undefined,
+    };
+  },
+
+  getMixedSelections: async (limit = 16): Promise<SelectionShelf[]> => {
+    const data = await invokeCmdStrict<unknown>('get_mixed_selections', { limit });
+    return parseList(selectionShelfSchema, data);
+  },
+
+  getSystemPlaylist: async (urn: string): Promise<SystemPlaylist | null> => {
+    const data = await invokeCmd<unknown>('get_system_playlist', { urn });
+    return parseOne(systemPlaylistSchema, data);
+  },
+
+  resolveTrackUrl: async (url: string): Promise<Track | null> => {
+    const data = await invokeCmd<unknown>('resolve_track_url', { url });
+    return parseOne(trackSchema, data);
+  },
+
+  // временно не используется в ui: обёртка и rust-команда get_waveform сохранены
+  getWaveform: async (url: string): Promise<number[]> => {
+    const data = await invokeCmdStrict<number[]>('get_waveform', { url });
+    return Array.isArray(data) ? data.filter((value) => typeof value === 'number' && Number.isFinite(value)) : [];
+  },
+
+  myPlayHistory: async (limit = 50): Promise<{ collection: Track[]; hasMore: boolean }> => {
+    const data = await invokeCmdStrict<PagePayload>('my_play_history', { limit });
+    return {
+      collection: parseList(trackSchema, data?.collection),
+      hasMore: Boolean(data?.has_more),
+    };
+  },
+
+  myFollowingsIds: async (limit = 100): Promise<number[]> => {
+    const data = await invokeCmdStrict<number[]>('my_followings_ids', { limit });
+    return Array.isArray(data) ? data.filter((id) => typeof id === 'number') : [];
+  },
+
+  myTrackLikesIds: async (limit = 100): Promise<number[]> => {
+    const data = await invokeCmdStrict<number[]>('my_track_likes_ids', { limit });
+    return Array.isArray(data) ? data.filter((id) => typeof id === 'number') : [];
   },
 };
