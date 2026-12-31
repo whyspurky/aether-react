@@ -11,6 +11,7 @@ import { HERO_COVER_PX } from '@lib/artwork';
 import { useNavigate } from 'react-router-dom';
 import { useTrackAnimation } from '@hooks/player/useTrackAnimation';
 import { PlayerProgressBar } from '@components/player/PlayerProgressBar';
+// временно не используются: волна, панель лирики и комментарии убраны из ui, логика и бекенд сохранены
 import { StoreVolumeControl } from '@components/player/VolumeControl';
 import { PlayerQueue } from '@components/player/PlayerQueue';
 import { usePlayerProgress } from '@hooks/player/usePlayerProgress';
@@ -411,6 +412,7 @@ export default function PlayerPage() {
               )}
             </div>
 
+            {/* временно не используются: лирика и волна не рендерятся, логика остаётся в api/компонентах */}
             <div className="flex-1" />
 
             <PlayerProgressBar
@@ -552,6 +554,7 @@ export default function PlayerPage() {
             </div>
           </div>
         </div>
+
 
         {queueTracks.length > 0 && (
           <div className="mt-3 flex min-h-0 flex-1 flex-col rounded-2xl bg-white/[0.045] p-3 pb-0">
