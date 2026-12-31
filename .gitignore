@@ -15,7 +15,6 @@ src-tauri/target-check/
 .env.*.local
 
 .vscode/*
-!.vscode/extensions.json
 .idea/
 *.swp
 *.swo
@@ -45,3 +44,5 @@ school/
 out/
 __pycache__/
 *.pyc
+
+bat/
