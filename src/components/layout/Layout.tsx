@@ -15,6 +15,7 @@ import { useTray } from '@hooks/app/useTray';
 import { useMiniPlayer } from '@hooks/app/useMiniPlayer';
 import { useSleepTimer } from '@hooks/player/useSleepTimer';
 import { useProxyReady } from '@hooks/app/useProxySync';
+import { useSmtc } from '@hooks/app/useSmtc';
 import { prefetchCover } from '@lib/prefetchNext';
 import { useStore } from '@store/store';
 import { useQueueDrawer } from '@store/queueDrawer';
@@ -30,6 +31,7 @@ export function Layout({ children }: LayoutProps) {
   useSleepTimer();
   useTray();
   useMiniPlayer();
+  useSmtc();
   const proxyReady = useProxyReady();
   const navigate = useNavigate();
   const location = useLocation();
