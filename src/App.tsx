@@ -24,6 +24,8 @@ import HomePage from './pages/HomePage';
 import SearchPage from './pages/SearchPage';
 import LibraryPage from './pages/LibraryPage';
 import LibraryPlaylistPage from './pages/LibraryPlaylistPage';
+import StatsPage from './pages/StatsPage';
+import FeedPage from './pages/FeedPage';
 import PlayerPage from './pages/PlayerPage';
 import SettingsPage from './pages/SettingsPage';
 import ArtistPage from './pages/ArtistPage';
@@ -94,6 +96,8 @@ function AppContent() {  useTheme();
             <Route path="/player" element={<PlayerPage />} />
             <Route path="/artist/:id" element={<ArtistPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/stats" element={<StatsPage />} />
+            <Route path="/feed" element={<FeedPage />} />
           </Routes>
         </ErrorBoundary>
       </Layout>

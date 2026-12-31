@@ -33,9 +33,11 @@ if (isMiniWindow) {
     import('./lib/api'),
     import('./lib/perfFlags'),
     import('./hooks/ui/useUiScale'),
-  ]).then(([appModule, apiModule, perfModule, scaleModule]) => {
+    import('./lib/listeningJournal'),
+  ]).then(([appModule, apiModule, perfModule, scaleModule, journalModule]) => {
     perfModule.applyCachedPerfFlags();
     scaleModule.applyCachedUiScale();
+    journalModule.installListeningJournal();
 
     window.addEventListener('beforeunload', () => {
       apiModule.api.stopAudio();
