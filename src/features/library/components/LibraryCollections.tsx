@@ -266,6 +266,17 @@ export function LibraryCollections({
             )}
           </label>
 
+          {onImport && (
+            <button
+              type="button"
+              onClick={onImport}
+              aria-label="импорт плейлиста из файла"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/[0.08] hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+            >
+              <Icon name="download" size={14} />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenHistory}

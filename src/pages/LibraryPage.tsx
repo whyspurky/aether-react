@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useStore } from '@store/store';
+import { buildSmartPlaylists, type SmartPlaylist } from '@lib/smartPlaylists';
 import { CreatePlaylistModal } from '@components/library/CreatePlaylistModal';
 import { ConfirmModal } from '@components/ui/ConfirmModal';
 import type { Playlist } from '@store/types';
 import { LibraryCollections } from '@/features/library/components/LibraryCollections';
+import { ImportPlaylistModal } from '@/features/library/components/ImportPlaylistModal';
 import { LibraryPlaylistDetail } from '@/features/library/components/LibraryPlaylistDetail';
 import { useLibraryView } from '@/features/library/hooks/useLibraryView';
 import { usePlaylistMenu } from '@/features/library/hooks/usePlaylistMenu';
@@ -13,6 +16,9 @@ export default function LibraryPage() {
 
   const [deleteTarget, setDeleteTarget] = useState<Playlist | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [smartTarget, setSmartTarget] = useState<SmartPlaylist | null>(null);
+  const profile = useStore((s) => s.profile);
   const [historyClosing, setHistoryClosing] = useState(false);
   const historyTimer = useRef<number | null>(null);
 
@@ -29,6 +35,11 @@ export default function LibraryPage() {
     clearHistory,
     playPlaylist,
   } = useLibraryView();
+
+  const smartPlaylists = useMemo(
+    () => buildSmartPlaylists({ favorites, history, playlists, profile }),
+    [favorites, history, playlists, profile]
+  );
 
   useEffect(() => {
     return () => {
@@ -61,9 +72,12 @@ export default function LibraryPage() {
         playlists={playlists}
         favorites={favorites}
         historyCount={history.length}
+        smartPlaylists={smartPlaylists}
+        onOpenSmart={setSmartTarget}
         onCreate={openCreate}
         onOpenFavorites={() => navigate('/library/favorites')}
         onOpenHistory={openHistory}
+        onImport={() => setImportOpen(true)}
         onOpenPlaylist={(playlist) => navigate(`/library/${playlist.id}`)}
         onContextMenuPlaylist={openPlaylistMenu}
       />
@@ -87,6 +101,27 @@ export default function LibraryPage() {
           }}
         />
       )}
+
+      {smartTarget && (
+        <LibraryPlaylistDetail
+          playlist={{
+            id: `smart-${smartTarget.id}`,
+            name: smartTarget.title,
+            tracks: smartTarget.tracks,
+          }}
+          typeLabel="умная подборка"
+          icon="music"
+          playlistId={`smart-${smartTarget.id}`}
+          coverFromTracks
+          onClose={() => setSmartTarget(null)}
+          onPlay={(playlist, shuffled) => {
+            playPlaylist(playlist, shuffled);
+            setSmartTarget(null);
+          }}
+        />
+      )}
+
+      <ImportPlaylistModal isOpen={importOpen} onClose={() => setImportOpen(false)} />
 
       <CreatePlaylistModal
         isOpen={showCreateModal}

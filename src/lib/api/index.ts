@@ -13,6 +13,9 @@ import { appearanceApi } from './appearance';
 import { coverCacheApi } from './coverCache';
 import { systemApi } from './system';
 import { diagnosticsApi } from './diagnostics';
+import { lyricsApi } from './lyrics';
+import { importApi } from './import';
+import { listeningApi } from './listening';
 
 export const api = {
   ...playerApi,
@@ -30,6 +33,9 @@ export const api = {
   ...coverCacheApi,
   ...systemApi,
   ...diagnosticsApi,
+  ...lyricsApi,
+  ...importApi,
+  ...listeningApi,
 };
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
