@@ -2,6 +2,7 @@
 // тихое восстановление токена из cookie-банки webview
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,29 @@ const POLL_MS: u64 = 800;
 const LOGIN_TIMEOUT_SECS: u64 = 300;
 
 static HOOKS: OnceLock<()> = OnceLock::new();
+// тихое восстановление запускает только один запрос одновременно
+static REVIVE_RUNNING: AtomicBool = AtomicBool::new(false);
+static REVIVE_LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+// пачка 401 после неудачного восстановления не должна открывать скрытое окно заново
+const REVIVE_MIN_INTERVAL: Duration = Duration::from_secs(60);
+
+// снимает признак запуска при любом выходе из revive_session
+struct ReviveGuard;
+impl Drop for ReviveGuard {
+    fn drop(&mut self) {
+        REVIVE_RUNNING.store(false, Ordering::Release);
+    }
+}
+
+fn revive_debounced() -> bool {
+    let lock = REVIVE_LAST.get_or_init(|| Mutex::new(None));
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_some_and(|at| at.elapsed() < REVIVE_MIN_INTERVAL) {
+        return false;
+    }
+    *guard = Some(Instant::now());
+    true
+}
 
 #[derive(Default)]
 struct Inner {
@@ -300,6 +324,15 @@ pub fn install_hooks(app: &tauri::AppHandle) {
     let handle = app.clone();
     client::set_auth_dead_hook(Box::new(move || {
         let _ = handle.emit("auth:changed", true);
+        // runtime-401: пробуем один раз забрать свежий cookie, не блокируя запрос
+        let Some(registry) = handle.try_state::<Arc<super::AuthRegistry>>() else {
+            return;
+        };
+        let auth = registry.soundcloud.clone();
+        let window = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            revive_session(&window, auth).await;
+        });
     }));
     let handle = app.clone();
     client::set_paired_hook(Box::new(move |id: &str| {
@@ -494,7 +527,8 @@ const REVIVE_URL: &str = "https://soundcloud.com/";
 const REVIVE_TIMEOUT: Duration = Duration::from_secs(12);
 
 // токен умер, но cookie-банка webview могла остаться: загрузка главной
-// заставляет soundcloud обновить oauth_token, забираем его без окна на экране
+// заставляет soundcloud обновить oauth_token, забираем его без окна на экране.
+// single-flight: параллельные 401 ждут одну попытку, debounce не чаще раза в минуту
 async fn revive_session(app: &tauri::AppHandle, auth: Arc<ScAuth>) {
     if client::auth_alive() {
         return;
@@ -506,9 +540,17 @@ async fn revive_session(app: &tauri::AppHandle, auth: Arc<ScAuth>) {
     let Some(old) = auth.token() else {
         return;
     };
+    if REVIVE_RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let _guard = ReviveGuard;
+    if !revive_debounced() {
+        return;
+    }
     let Ok(url) = REVIVE_URL.parse::<tauri::Url>() else {
         return;
     };
+    let generation = client::auth_generation();
     if let Some(window) = app.get_webview_window(REVIVE_LABEL) {
         let _ = window.close();
     }
@@ -529,6 +571,10 @@ async fn revive_session(app: &tauri::AppHandle, auth: Arc<ScAuth>) {
     let mut fresh: Option<String> = None;
     while started.elapsed() < REVIVE_TIMEOUT {
         tokio::time::sleep(Duration::from_millis(500)).await;
+        // ручной вход перехватил управление: не затираем его старым cookie
+        if app.get_webview_window(WINDOW_LABEL).is_some() {
+            break;
+        }
         let Ok(cookies) = window.cookies() else {
             continue;
         };
@@ -542,6 +588,13 @@ async fn revive_session(app: &tauri::AppHandle, auth: Arc<ScAuth>) {
     }
     let _ = window.close();
 
+    // за время ожидания мог войти пользователь или сессию уже обновили
+    if app.get_webview_window(WINDOW_LABEL).is_some()
+        || client::auth_generation() != generation
+        || client::auth_alive()
+    {
+        return;
+    }
     let Some(token) = fresh else {
         log::info!("[auth] тихо восстановить не вышло, нужен ручной вход");
         return;
