@@ -465,6 +465,9 @@ pub fn run() {
         .run(|app, event| {
             // последний замер громкости не должен потеряться из-за дебаунса
             if matches!(event, tauri::RunEvent::Exit) {
+                // реальный выход не должен оставлять фоновый прогрев и тёплые потоки
+                let _ = crate::track_cache::prefetch_scheduler::cancel_pending();
+                crate::track_cache::chunked::cancel_all_warm();
                 app.state::<AppState>().loudness.flush();
             }
         });

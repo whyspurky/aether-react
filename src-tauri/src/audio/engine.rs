@@ -1144,6 +1144,7 @@ fn ensure_tick_running(state: &AppState) {
     // транспорт активного плеера: стык ставит входящему свой
     let transport_slot = state.transport.clone();
     let analyser = state.analyser.clone();
+    let auto_end = state.auto_end.clone();
 
     let tick_slot = state.tick_task.clone();
     let handle = tauri::async_runtime::spawn(async move {
@@ -1233,6 +1234,7 @@ fn ensure_tick_running(state: &AppState) {
                         );
                     }
                     log::warn!("[gapless] switched to {} at {:.2}", next.track_id, output);
+                    log::info!("[auto] {}: first_sound_ms=0.0 (gapless)", next.track_id);
                     continue;
                 }
             }
@@ -1410,7 +1412,7 @@ fn ensure_tick_running(state: &AppState) {
             }
 
             let is_empty = player.lock().unwrap_or_else(|e| e.into_inner()).empty();
-            let (is_playing, pos, skip, duration_ms, has_source, seeking) = {
+            let (is_playing, pos, skip, duration_ms, has_source, seeking, ended_track_id) = {
                 let mut pb = playback.lock().unwrap_or_else(|e| e.into_inner());
                 let skip = pb.seek_skip_tick;
                 if skip > 0 {
@@ -1423,6 +1425,7 @@ fn ensure_tick_running(state: &AppState) {
                     pb.duration_ms,
                     pb.source.is_some(),
                     pb.seeking,
+                    pb.current_track_id,
                 )
             };
 
@@ -1446,6 +1449,9 @@ fn ensure_tick_running(state: &AppState) {
                     already
                 };
                 if !already {
+                    if let Ok(mut slot) = auto_end.lock() {
+                        *slot = Some((Instant::now(), ended_track_id));
+                    }
                     if let Some(app) = app_handle.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                         // отдаем фактическую позицию: по ней фронт отличает конец трека от обрыва потока
                         let _ = app.emit(
@@ -1543,6 +1549,7 @@ fn ensure_tick_running(state: &AppState) {
                                 }
                             };
                             if let Some(next) = claimed {
+                                let next_track_id = next.track_id;
                                 let fade = (fade_media / speed).max(0.02) as f32;
                                 log::warn!(
                                     "[transition] crossfade at {:.2}/{:.2} fade {:.2}",
@@ -1557,6 +1564,12 @@ fn ensure_tick_running(state: &AppState) {
                                         let _ = app.emit(
                                             "track:auto-advance-cancelled",
                                             serde_json::json!({}),
+                                        );
+                                    } else {
+                                        // входящий звучит с начала фейда, то есть раньше конца текущего
+                                        let early_ms = -(remaining / speed).max(0.0) * 1000.0;
+                                        log::info!(
+                                            "[auto] {next_track_id}: first_sound_ms={early_ms:.1} (crossfade)"
                                         );
                                     }
                                 } else {
@@ -1640,6 +1653,28 @@ fn start_source(
         return Err(STALE_PLAY.into());
     }
     state.ensure_default_sink()?;
+    // без перехода фронт может запустить следующий трек чуть раньше конца:
+    // считаем отрицательное время до конца старого трека, если он почти доиграл
+    let early_auto_ms = {
+        let pb = state.playback.lock().unwrap_or_else(|e| e.into_inner());
+        if pb.source.is_some() && pb.current_track_id != track_id && pb.duration_ms > 0 {
+            let output = state
+                .player
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_pos()
+                .as_secs_f64();
+            let pos = pb.position_at(output).as_secs_f64();
+            let remaining = pb.duration_ms as f64 / 1000.0 - pos;
+            if (-0.5..=2.0).contains(&remaining) {
+                Some(-remaining / pb.speed.max(0.1) as f64 * 1000.0)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
 
     finish_transition(&state, true);
     // повторный старт того же чанкового трека: прежний читатель мог застрять в read
@@ -1703,6 +1738,17 @@ fn start_source(
 
     let started = Instant::now();
     install_source(&state, playback_source, vol, true)?;
+    // автопереход без кроссфейда: от первого тика с пустым плеером до установленного источника
+    let ended_ms = state
+        .auto_end
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+        .filter(|(at, from)| *from != track_id && at.elapsed() < Duration::from_secs(30))
+        .map(|(at, _)| at.elapsed().as_secs_f64() * 1000.0);
+    if let Some(ms) = ended_ms.or(early_auto_ms) {
+        log::info!("[auto] {track_id}: first_sound_ms={ms:.1}");
+    }
 
     {
         let mut pb = state.playback.lock().unwrap_or_else(|e| e.into_inner());
