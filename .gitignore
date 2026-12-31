@@ -46,3 +46,13 @@ __pycache__/
 *.pyc
 
 bat/
+
+# локальные файлы агента и инструменты
+AGENTS.md
+START_HERE.md
+.aiignore
+PROJECT_TREE.md
+docs/ai/
+docs/context/
+scripts/
+.dsh-bundles/
