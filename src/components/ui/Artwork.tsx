@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useStore } from '@store/store';
-import { artworkHeroChain, artworkSrcSet, artworkUrl, coverCapPx } from '@lib/artwork';
+import { artworkHeroChain, artworkMirrorUrls, artworkSrcSet, artworkUrl, coverCapPx } from '@lib/artwork';
 import { isLocalCover } from '@lib/format';
 import { fallbackArtStyle } from '@lib/coverFallback';
 import { useCachedCover } from '@hooks/ui/useCachedCover';
@@ -61,9 +61,16 @@ export function Artwork({
   const raw = src && !isLocalCover(src) ? src : null;
   // локальная копия важнее сети: она уже на диске и не требует запроса
   const cached = useCachedCover(sized);
-  const candidates = [cached, sized, ...chain, raw, fallbackSrc].filter(
-    (url, index, list): url is string => !!url && list.indexOf(url) === index
-  );
+  // зеркала sndcdn пробуем сразу после основной ссылки, до сырого url и заглушки
+  const candidates = [
+    cached,
+    sized,
+    ...artworkMirrorUrls(sized),
+    ...chain,
+    raw,
+    ...artworkMirrorUrls(raw),
+    fallbackSrc,
+  ].filter((url, index, list): url is string => !!url && list.indexOf(url) === index);
 
   const head = candidates[0] ?? null;
   const [attempts, setAttempts] = useState<{ head: string | null; index: number }>({

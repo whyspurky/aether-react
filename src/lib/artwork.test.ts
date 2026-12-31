@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { artworkHeroUrl, artworkSrcSet, artworkUrl, coverCapPx } from '@lib/artwork';
+import { artworkHeroUrl, artworkMirrorUrls, artworkSrcSet, artworkUrl, coverCapPx } from '@lib/artwork';
 
 // реальные формы ссылок, которые отдают источники
 const GOOGLE_BOX = 'https://lh3.googleusercontent.com/abc=w60-h60-l90-rj';
@@ -86,6 +86,23 @@ describe('artworkUrl', () => {
     expect(artworkUrl(GOOGLE_ORIGINAL, 560, coverCapPx('t500x500'))).toBe(
       'https://lh3.googleusercontent.com/abc=s500'
     );
+  });
+});
+
+describe('artworkMirrorUrls', () => {
+  it('перебирает все четыре зеркала sndcdn', () => {
+    expect(artworkMirrorUrls(SND_500)).toEqual([
+      'https://i1.sndcdn.com/artworks-abc-t500x500.jpg',
+      'https://i2.sndcdn.com/artworks-abc-t500x500.jpg',
+      'https://i3.sndcdn.com/artworks-abc-t500x500.jpg',
+      'https://i4.sndcdn.com/artworks-abc-t500x500.jpg',
+    ]);
+  });
+
+  it('не трогает чужие ссылки и пустые значения', () => {
+    expect(artworkMirrorUrls('https://example.com/a.png')).toEqual([]);
+    expect(artworkMirrorUrls(null)).toEqual([]);
+    expect(artworkMirrorUrls('')).toEqual([]);
   });
 });
 

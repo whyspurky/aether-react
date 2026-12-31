@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
-import { artworkUrl } from '@lib/artwork';
+import { artworkMirrorUrls, artworkUrl } from '@lib/artwork';
 import { useCachedCover } from '@hooks/ui/useCachedCover';
 
 // soundcloud отдаёт серую заглушку своим url, считаем её отсутствием аватара
@@ -15,17 +15,22 @@ interface UserAvatarProps {
 
 // кружок юзера: реальный аватар или та же заглушка силуэтом, но в цветах темы
 export function UserAvatar({ url, size, className = '', style }: UserAvatarProps) {
-  const [failed, setFailed] = useState<string | null>(null);
-  const box = size ? { width: size, height: size } : undefined;
-  const usable = url && !DEFAULT_AVATAR_RE.test(url) ? url : null;
   // аватар просим под dpr 2: круг рисуется крупно, мыло заметно
-  const sized = artworkUrl(usable, (size ?? 40) * 2);
+  const sized = artworkUrl(url && !DEFAULT_AVATAR_RE.test(url) ? url : null, (size ?? 40) * 2);
   const cached = useCachedCover(sized);
+  const box = size ? { width: size, height: size } : undefined;
   // ошибка сети на прямом url не должна прятать локальную копию,
-  // которую rust скачал через прокси уже после неудачной попытки webview
-  const src = cached ?? sized;
+  // которую rust скачал через прокси уже после неудачной попытки webview;
+  // последними идут зеркала sndcdn i1..i4
+  const candidates = [cached, sized, ...artworkMirrorUrls(sized)].filter(
+    (value, index, list): value is string => !!value && list.indexOf(value) === index
+  );
+  const head = candidates[0] ?? '';
+  const [attempts, setAttempts] = useState({ head, index: 0 });
+  const index = attempts.head === head ? attempts.index : 0;
+  const src = candidates[index] ?? null;
 
-  if (src && failed !== src) {
+  if (src) {
     return (
       <img
         src={src}
@@ -34,7 +39,7 @@ export function UserAvatar({ url, size, className = '', style }: UserAvatarProps
         decoding="async"
         className={`rounded-full object-cover ${className}`}
         style={{ ...box, ...style }}
-        onError={() => setFailed(src)}
+        onError={() => setAttempts({ head, index: index + 1 })}
       />
     );
   }

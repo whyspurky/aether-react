@@ -23,11 +23,18 @@ describe('UserAvatar', () => {
     cleanup();
   });
 
-  it('после сетевой ошибки показывает локальную копию аватара', () => {
+  it('после сетевой ошибки перебирает зеркала и показывает локальную копию аватара', () => {
     const view = render(<UserAvatar url={REMOTE} size={192} />);
     const remote = view.container.querySelector('img');
     expect(remote?.getAttribute('src')).toContain('-t500x500.jpg');
     fireEvent.error(remote!);
+    expect(view.container.querySelector('img')?.getAttribute('src')).toContain('i2.sndcdn.com');
+    // ошибки на оставшихся зеркалах уводят к заглушке
+    for (let i = 0; i < 3; i++) {
+      const img = view.container.querySelector('img');
+      if (!img) break;
+      fireEvent.error(img);
+    }
     expect(view.container.querySelector('img')).toBeNull();
 
     mocks.local.current = LOCAL;

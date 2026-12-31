@@ -117,6 +117,14 @@ const sndcdnAt = (url: string, px: number): string => {
 // апскейлить картинку или отдать её как есть
 const ORIGINAL_FROM_PX = 900;
 
+// зеркала sndcdn: если один из хостов i1..i4 не ответил, тот же файл лежит на остальных
+const SNDCDN_MIRROR_RE = /^https?:\/\/i[1-4]\.sndcdn\.com\//i;
+
+export const artworkMirrorUrls = (raw: string | null | undefined): string[] => {
+  if (!raw || !SNDCDN_MIRROR_RE.test(raw)) return [];
+  return [1, 2, 3, 4].map((n) => raw.replace(/^(https?:\/\/)i[1-4](\.sndcdn\.com\/)/i, `$1i${n}$2`));
+};
+
 // url обложки под отрисовку в px css-пикселях
 export const artworkUrl = (
   raw: string | null | undefined,
