@@ -40,6 +40,8 @@ export interface ProfileState {
 export interface ProfileSlice {
   profile: ProfileState;
   recordListenEvent: (kind: ListenEvent, track: ProfileTrackLike) => void;
+  // серверная история и лайки аккаунта дополняют профиль только новыми треками
+  mergeServerTaste: (history: ProfileTrackLike[], likedIds: number[]) => void;
   recordDislike: (track: ProfileTrackLike, scope?: 'track' | 'artist') => void;
   restoreDislike: (trackId: number) => void;
   restoreDislikeArtist: (artistId: number) => void;
@@ -230,6 +232,68 @@ export const createProfileSlice: SliceCreator<ProfileSlice> = (set, get) => ({
         };
       }
 
+      return {
+        profile: {
+          ...s.profile,
+          version: s.profile.version + 1,
+          artists: trimNumeric(artists, ARTISTS_MAX, now),
+          tracks: trimNumeric(tracks, TRACKS_MAX, now),
+          genres: trimNamed(genres, GENRES_MAX, now),
+        },
+      };
+    });
+  },
+
+  mergeServerTaste: (history: ProfileTrackLike[], likedIds: number[]) => {
+    const incoming = new Map<number, { track: ProfileTrackLike; weight: number }>();
+    for (const track of Array.isArray(history) ? history : []) {
+      if (track?.id) incoming.set(track.id, { track, weight: PROFILE_WEIGHTS.start });
+    }
+    for (const id of Array.isArray(likedIds) ? likedIds : []) {
+      const prev = incoming.get(id);
+      incoming.set(id, {
+        track: prev?.track ?? { id },
+        weight: prev ? Math.max(prev.weight, PROFILE_WEIGHTS.like) : PROFILE_WEIGHTS.like,
+      });
+    }
+    if (incoming.size === 0) return;
+
+    set((s) => {
+      const now = Date.now();
+      const artists = { ...s.profile.artists };
+      const tracks = { ...s.profile.tracks };
+      const genres = { ...s.profile.genres };
+      let changed = false;
+
+      for (const [id, { track, weight }] of incoming) {
+        // локальная история первична: трек с локальным весом не дублируем
+        if (tracks[id]) continue;
+        changed = true;
+        tracks[id] = { id, w: weight, updatedAt: now };
+
+        const artist = track.user;
+        if (artist?.id) {
+          const prev = artists[artist.id];
+          artists[artist.id] = {
+            id: artist.id,
+            username: artist.username || prev?.username || '',
+            avatar_url: artist.avatar_url || prev?.avatar_url,
+            w: (prev ? decayed(prev.w, prev.updatedAt, now) : 0) + weight,
+            updatedAt: now,
+          };
+        }
+
+        const genre = normalizeGenre(track.genre);
+        if (genre) {
+          const prev = genres[genre];
+          genres[genre] = {
+            w: (prev ? decayed(prev.w, prev.updatedAt, now) : 0) + weight,
+            updatedAt: now,
+          };
+        }
+      }
+
+      if (!changed) return {};
       return {
         profile: {
           ...s.profile,
