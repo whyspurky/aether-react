@@ -55,6 +55,8 @@ export const trackSchema = z.object({
   permalink_url: z.string().default(''),
   duration: z.number().default(0),
   artwork_url: optString,
+  // временно не используется в ui: поле остаётся в схеме
+  waveform_url: optString,
   user: userSchema.optional(),
   streamable: optBoolean,
   access: optString,
@@ -92,6 +94,43 @@ export const playlistSchema = z.object({
 export const repostSchema = z.object({
   track: trackSchema.optional(),
   playlist: playlistSchema.optional(),
+});
+
+export const commentSchema = z.object({
+  id: z.number(),
+  body: z.string().default(''),
+  created_at: optString,
+  timestamp: optNumber,
+  track_id: optNumber,
+  user_id: optNumber,
+  user: userSchema.optional(),
+});
+
+export const selectionItemSchema = z.object({
+  kind: z.enum(['playlist', 'system-playlist']),
+  id: optNumber,
+  urn: optString,
+  title: z.string(),
+  description: optString,
+  artwork_url: optString,
+  permalink_url: optString,
+  track_count: optNumber,
+});
+
+export const selectionShelfSchema = z.object({
+  urn: z.string(),
+  title: z.string(),
+  description: optString,
+  items: z.array(z.unknown()).default([]).transform((items) => parseList(selectionItemSchema, items)),
+});
+
+export const systemPlaylistSchema = z.object({
+  urn: z.string(),
+  title: z.string().default(''),
+  description: optString,
+  artwork_url: optString,
+  permalink_url: optString,
+  tracks: z.array(z.unknown()).default([]).transform((items) => parseList(trackSchema, items)),
 });
 
 export const feedItemSchema = z.object({

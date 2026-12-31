@@ -44,6 +44,8 @@ export interface Track {
   permalink_url: string;
   duration: number;
   artwork_url?: string;
+  // временно не используется в ui: поле приходит с бекенда и хранится в типе
+  waveform_url?: string;
   user?: User;
   streamable?: boolean;
   access?: string;
@@ -55,6 +57,58 @@ export interface Track {
   // источник и внешний id: у yt music это video id, у soundcloud полей нет
   source?: TrackSource;
   external_id?: string;
+}
+
+export interface ScComment {
+  id: number;
+  body: string;
+  created_at?: string;
+  timestamp?: number;
+  track_id?: number;
+  user_id?: number;
+  user?: User;
+}
+
+export interface SelectionItem {
+  kind: 'playlist' | 'system-playlist';
+  id?: number;
+  urn?: string;
+  title: string;
+  description?: string;
+  artwork_url?: string;
+  permalink_url?: string;
+  track_count?: number;
+}
+
+export interface SelectionShelf {
+  urn: string;
+  title: string;
+  description?: string;
+  items: SelectionItem[];
+}
+
+export interface SystemPlaylist {
+  urn: string;
+  title: string;
+  description?: string;
+  artwork_url?: string;
+  permalink_url?: string;
+  tracks: Track[];
+}
+
+export interface LyricLine {
+  timeMs?: number | null;
+  text: string;
+}
+
+export interface LyricsResult {
+  trackKey: string;
+  source: string;
+  synced: boolean;
+  instrumental: boolean;
+  offsetMs: number;
+  lines: LyricLine[];
+  rawText?: string;
 }
 
 export interface PlaylistCoverCrop {
@@ -98,14 +152,23 @@ export interface Playlist {
   external_id?: string;
 }
 
-export type ArtistTab = 'overview' | 'tracks' | 'releases' | 'playlists' | 'reposts';
+export type ArtistTab =
+  | 'overview'
+  | 'tracks'
+  | 'releases'
+  | 'playlists'
+  | 'reposts'
+  | 'followers'
+  | 'followings';
 
 export type ArtistSectionKey =
   | 'popular'
   | 'tracks'
   | 'tracksPopular'
   | 'playlists'
-  | 'reposts';
+  | 'reposts'
+  | 'followers'
+  | 'followings';
 
 export type ArtistTracksSort = 'popular' | 'new';
 
