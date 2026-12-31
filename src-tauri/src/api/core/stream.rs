@@ -98,17 +98,95 @@ pub struct StreamInfo {
     pub loudness_lufs: Option<f32>,
 }
 
-// срок из самого url: cloudfront кладет его в Expires, googlevideo в expire.
-// policy-подписанные ссылки без base64 не разбираем, для них срока просто нет
+// срок из самого url: cloudfront кладет его в Expires, googlevideo в expire,
+// а policy-подписанные ссылки прячут DateLessThan в base64-json
 pub fn url_expiry_ms(url: &str) -> Option<u64> {
     let parsed = url::Url::parse(url).ok()?;
+    let mut earliest: Option<u64> = None;
+    let mut take = |secs: u64| {
+        let ms = secs.saturating_mul(1000);
+        earliest = Some(earliest.map_or(ms, |current| current.min(ms)));
+    };
     for (key, value) in parsed.query_pairs() {
         if key.eq_ignore_ascii_case("expires") || key.eq_ignore_ascii_case("expire") {
-            let secs = value.trim().parse::<u64>().ok()?;
-            return Some(secs.saturating_mul(1000));
+            if let Ok(secs) = value.trim().parse::<u64>() {
+                take(secs);
+            }
+        } else if key.eq_ignore_ascii_case("policy") {
+            if let Some(secs) = policy_expiry_secs(&value) {
+                take(secs);
+            }
         }
     }
-    None
+    earliest
+}
+
+fn policy_expiry_secs(value: &str) -> Option<u64> {
+    let raw = decode_base64(value)?;
+    let json: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    find_date_less_than(&json)
+}
+
+fn find_date_less_than(value: &serde_json::Value) -> Option<u64> {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, item) in map {
+                if key.eq_ignore_ascii_case("datelessthan") {
+                    if let Some(secs) = epoch_value(item) {
+                        return Some(secs);
+                    }
+                }
+                if let Some(found) = find_date_less_than(item) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        serde_json::Value::Array(items) => items.iter().find_map(find_date_less_than),
+        _ => None,
+    }
+}
+
+fn epoch_value(value: &serde_json::Value) -> Option<u64> {
+    match value {
+        serde_json::Value::Number(number) => number.as_u64(),
+        serde_json::Value::String(text) => text.trim().parse::<u64>().ok(),
+        serde_json::Value::Object(map) => map.iter().find_map(|(key, item)| {
+            if key.to_ascii_lowercase().ends_with("epochtime") {
+                epoch_value(item)
+            } else {
+                None
+            }
+        }),
+        _ => None,
+    }
+}
+
+// base64 без внешней зависимости: нужен только для разбора policy, алфавит url-safe тоже принимаем
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buffer: u32 = 0;
+    let mut bits: u32 = 0;
+    for byte in input.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            b' ' | b'\r' | b'\n' | b'\t' => continue,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 // у youtube в url бывает вписан свой range=0-N: хост отдает только это окно и
@@ -173,6 +251,28 @@ mod tests {
             Some(1_700_000_000_000)
         );
         assert_eq!(url_expiry_ms("https://a/b?x=1"), None);
+    }
+
+    #[test]
+    fn expiry_is_read_from_aws_policy_datelessthan() {
+        let policy = r#"{"Statement":[{"Resource":"https://cf.example/a","Condition":{"DateLessThan":{"AWS:EpochTime":"1700000000"}}}]}"#;
+        let raw = policy.as_bytes();
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut encoded = String::new();
+        for chunk in raw.chunks(3) {
+            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+            encoded.push(TABLE[(b[0] >> 2) as usize] as char);
+            encoded.push(TABLE[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+            if chunk.len() > 1 {
+                encoded.push(TABLE[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char);
+            }
+            if chunk.len() > 2 {
+                encoded.push(TABLE[(b[2] & 63) as usize] as char);
+            }
+        }
+        let url = format!("https://a/b?Policy={}&Signature=x", urlencoding::encode(&encoded));
+        assert_eq!(url_expiry_ms(&url), Some(1_700_000_000_000));
+        assert_eq!(url_expiry_ms("https://a/b?Policy=not-base64!!"), None);
     }
 
     #[test]
