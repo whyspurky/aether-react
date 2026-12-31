@@ -3,6 +3,7 @@ import { Icon } from '@components/ui/Icon';
 import { Artwork } from '@components/ui/Artwork';
 import { formatTracks } from '@lib/format';
 import type { Playlist, Track } from '@store/types';
+import type { SmartPlaylist } from '@lib/smartPlaylists';
 import { playlistArtwork, playlistSourceArtwork } from '../selectors';
 import { useCoverShapeClass } from '@lib/coverShape';
 import { playlistCoverStyle } from '@lib/coverCrop';
@@ -12,9 +13,12 @@ interface Props {
   playlists: Playlist[];
   favorites: Track[];
   historyCount: number;
+  smartPlaylists?: SmartPlaylist[];
+  onOpenSmart?: (playlist: SmartPlaylist) => void;
   onCreate: () => void;
   onOpenFavorites: () => void;
   onOpenHistory: () => void;
+  onImport?: () => void;
   onOpenPlaylist: (playlist: Playlist) => void;
   onContextMenuPlaylist?: (
     event: React.MouseEvent<HTMLElement>,
@@ -26,9 +30,12 @@ export function LibraryCollections({
   playlists,
   favorites,
   historyCount,
+  smartPlaylists = [],
+  onOpenSmart,
   onCreate,
   onOpenFavorites,
   onOpenHistory,
+  onImport,
   onOpenPlaylist,
   onContextMenuPlaylist,
 }: Props) {
@@ -63,6 +70,38 @@ export function LibraryCollections({
   return (
     <div className="flex flex-1 min-h-0 flex-col">
       <div data-scroll-fade className="flex-1 min-h-0 space-y-5 overflow-y-auto scrollbar-hidden overscroll-contain p-1 pb-6 animate-content-fade-in">
+        {!value && onOpenSmart && smartPlaylists.some((item) => item.tracks.length > 0) && (
+          <section aria-label="умные подборки" className="min-w-0">
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {smartPlaylists
+                .filter((item) => item.tracks.length > 0)
+                .map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onOpenSmart(item)}
+                    aria-label={`открыть подборку: ${item.title}, ${formatTracks(item.tracks.length)}`}
+                    className={`flex min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-2.5 text-left outline-none transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_40%,transparent)] hover:bg-[var(--accent-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                      transparent ? 'bg-bg-card/60 backdrop-blur-sm' : 'bg-bg-card'
+                    }`}
+                  >
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-[var(--accent-primary)]">
+                      <Icon name="music" size={18} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium text-text-primary">
+                        {item.title}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[11px] text-text-tertiary">
+                        {formatTracks(item.tracks.length)}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+            </div>
+          </section>
+        )}
+
         {nothingFound ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border-subtle px-4 py-14 text-center">
             <Icon name="search" size={22} className="text-text-tertiary opacity-60" />
