@@ -2,6 +2,7 @@
 // раньше каждый модуль держал свой цикл, поэтому пауза и число попыток расходились
 
 use std::future::Future;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::error::{ApiError, ErrorClass};
@@ -12,6 +13,50 @@ const BASE_DELAY: Duration = Duration::from_millis(400);
 const MAX_DELAY: Duration = Duration::from_secs(4);
 // сервер может попросить ждать сколько угодно, но очередь трека не должна стоять минутами
 const MAX_HINT: Duration = Duration::from_secs(10);
+// пауза api общая для всех запросов процесса: 429 от одного не должен добивать остальные
+const GLOBAL_PAUSE_CAP: Duration = Duration::from_secs(60);
+const DEFAULT_RATE_PAUSE: Duration = Duration::from_secs(2);
+
+static API_PAUSE: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+fn pause_slot() -> &'static Mutex<Option<Instant>> {
+    API_PAUSE.get_or_init(|| Mutex::new(None))
+}
+
+// 429 ставит общую паузу до момента из Retry-After, без подсказки короткую,
+// потолок не дает одному ответу остановить api надолго
+pub fn note_rate_limit(hint: Option<Duration>) {
+    let wait = hint.unwrap_or(DEFAULT_RATE_PAUSE).min(GLOBAL_PAUSE_CAP);
+    if wait.is_zero() {
+        return;
+    }
+    let until = Instant::now() + wait;
+    if let Ok(mut guard) = pause_slot().lock() {
+        *guard = Some(guard.map_or(until, |current| current.max(until)));
+    }
+}
+
+pub fn pause_remaining() -> Duration {
+    let mut guard = match pause_slot().lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    match *guard {
+        Some(until) if until > Instant::now() => until - Instant::now(),
+        Some(_) => {
+            *guard = None;
+            Duration::ZERO
+        }
+        None => Duration::ZERO,
+    }
+}
+
+#[cfg(test)]
+pub fn clear_pause() {
+    if let Ok(mut guard) = pause_slot().lock() {
+        *guard = None;
+    }
+}
 
 // джиттер из наносекунд часов: пачка одновременных запросов не идет в локстеп,
 // отдельная зависимость на rand ради этого не нужна
@@ -70,13 +115,36 @@ where
 
 // тот же цикл, но с общим дедлайном для нескольких ступеней лестницы:
 // ключ, профиль браузера и резервный источник не получают отдельный бюджет
-pub async fn run_until<T, F, Fut>(deadline: Instant, mut attempt: F) -> Result<T, ApiError>
+pub async fn run_until<T, F, Fut>(deadline: Instant, attempt: F) -> Result<T, ApiError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, ApiError>>,
+{
+    run_until_inner(deadline, attempt, true).await
+}
+
+// общая пауза учитывается перед каждой попыткой; тесты без сети ее не трогают
+async fn run_until_inner<T, F, Fut>(
+    deadline: Instant,
+    mut attempt: F,
+    shared_pause: bool,
+) -> Result<T, ApiError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, ApiError>>,
 {
     let mut tries = 0;
     loop {
+        if shared_pause {
+            let pause = pause_remaining();
+            if !pause.is_zero() {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if pause >= left {
+                    return Err(ApiError::RateLimited(Some(pause)));
+                }
+                tokio::time::sleep(pause).await;
+            }
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(ApiError::Network("бюджет запроса исчерпан".into()));
@@ -87,6 +155,9 @@ where
             Ok(Ok(value)) => return Ok(value),
             Ok(Err(err)) => {
                 let wait = delay_for(tries, err.hint());
+                if shared_pause && matches!(err, ApiError::RateLimited(_)) {
+                    note_rate_limit(err.hint());
+                }
                 if err.class() != ErrorClass::Passing
                     || tries + 1 >= MAX_ATTEMPTS
                     || Instant::now() + wait >= deadline
@@ -94,10 +165,32 @@ where
                     return Err(err);
                 }
                 tries += 1;
-                tokio::time::sleep(wait).await;
+                if shared_pause && matches!(err, ApiError::RateLimited(_)) {
+                    // следующая итерация сама выждет общую паузу
+                } else {
+                    tokio::time::sleep(wait).await;
+                }
             }
         }
     }
+}
+
+#[cfg(test)]
+async fn run_until_local<T, F, Fut>(deadline: Instant, attempt: F) -> Result<T, ApiError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, ApiError>>,
+{
+    run_until_inner(deadline, attempt, false).await
+}
+
+#[cfg(test)]
+async fn run_local<T, F, Fut>(budget: Duration, attempt: F) -> Result<T, ApiError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, ApiError>>,
+{
+    run_until_local(Instant::now() + budget, attempt).await
 }
 
 #[cfg(test)]
@@ -158,7 +251,7 @@ mod tests {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let counter = calls.clone();
         let started = Instant::now();
-        let result: Result<(), ApiError> = run(Duration::from_millis(60), || {
+        let result: Result<(), ApiError> = run_local(Duration::from_millis(60), || {
             let counter = counter.clone();
             async move {
                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -180,7 +273,7 @@ mod tests {
     async fn budget_stops_the_ladder() {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let counter = calls.clone();
-        let result: Result<(), ApiError> = run(Duration::from_millis(1), || {
+        let result: Result<(), ApiError> = run_local(Duration::from_millis(1), || {
             let counter = counter.clone();
             async move {
                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -197,7 +290,7 @@ mod tests {
         for forbidden in [false, true] {
             let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
             let counter = calls.clone();
-            let result: Result<(), ApiError> = run(Duration::from_secs(1), || {
+            let result: Result<(), ApiError> = run_local(Duration::from_secs(1), || {
                 let counter = counter.clone();
                 async move {
                     counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -219,7 +312,7 @@ mod tests {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let counter = calls.clone();
         // нулевая подсказка убирает паузы, число попыток от этого не меняется
-        let result: Result<(), ApiError> = run(Duration::from_secs(1), || {
+        let result: Result<(), ApiError> = run_local(Duration::from_secs(1), || {
             let counter = counter.clone();
             async move {
                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -232,9 +325,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn global_pause_is_capped_and_respected() {
+        clear_pause();
+        note_rate_limit(Some(Duration::from_secs(600)));
+        let pause = pause_remaining();
+        assert!(pause <= GLOBAL_PAUSE_CAP && pause > Duration::from_secs(50));
+        let result: Result<(), ApiError> = run(Duration::from_millis(30), || async { Ok(()) }).await;
+        assert!(matches!(result, Err(ApiError::RateLimited(_))));
+        clear_pause();
+        assert_eq!(pause_remaining(), Duration::ZERO);
+
+        note_rate_limit(Some(Duration::from_millis(70)));
+        let started = Instant::now();
+        let result: Result<(), ApiError> = run(Duration::from_millis(500), || async { Ok(()) }).await;
+        assert!(result.is_ok());
+        assert!(started.elapsed() >= Duration::from_millis(60), "общая пауза не выдержана");
+        clear_pause();
+    }
+
+    #[tokio::test]
     async fn rungs_share_one_deadline() {
         let deadline = Instant::now() + Duration::from_millis(80);
-        let first: Result<(), ApiError> = run_until(deadline, || async {
+        let first: Result<(), ApiError> = run_until_local(deadline, || async {
             tokio::time::sleep(Duration::from_millis(60)).await;
             Ok(())
         })
@@ -244,7 +356,7 @@ mod tests {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let counter = calls.clone();
         let started = Instant::now();
-        let second: Result<(), ApiError> = run_until(deadline, || {
+        let second: Result<(), ApiError> = run_until_local(deadline, || {
             let counter = counter.clone();
             async move {
                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
