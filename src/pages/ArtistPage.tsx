@@ -12,6 +12,7 @@ import { ArtistOverviewTab } from '@components/artist/ArtistOverviewTab';
 import { ArtistTracksTab } from '@components/artist/ArtistTracksTab';
 import { ArtistPlaylistsTab } from '@components/artist/ArtistPlaylistsTab';
 import { ArtistRepostsTab } from '@components/artist/ArtistRepostsTab';
+import { ArtistPeopleTab } from '@components/artist/ArtistPeopleTab';
 import { ArtistEmpty, ArtistSectionError } from '@components/artist/ArtistEmpty';
 import {
   ArtistCompactSkeleton,
@@ -55,6 +56,8 @@ export function ArtistPage() {
     playlists,
     reposts,
     repostPlaylists,
+    followers,
+    followings,
     plays,
     setTab,
     setTracksSort,
@@ -165,6 +168,10 @@ export function ArtistPage() {
   const handlePlaylistsRetry = useCallback(() => retrySection('playlists'), [retrySection]);
   const handleRepostsMore = useCallback(() => loadMore('reposts'), [loadMore]);
   const handleRepostsRetry = useCallback(() => retrySection('reposts'), [retrySection]);
+  const handleFollowersMore = useCallback(() => loadMore('followers'), [loadMore]);
+  const handleFollowersRetry = useCallback(() => retrySection('followers'), [retrySection]);
+  const handleFollowingsMore = useCallback(() => loadMore('followings'), [loadMore]);
+  const handleFollowingsRetry = useCallback(() => retrySection('followings'), [retrySection]);
 
   const counts = useMemo(
     () =>
@@ -173,6 +180,8 @@ export function ArtistPage() {
         releases: releases.length,
         playlists: playlists.length,
         reposts: artist?.reposts_count || reposts.length + repostPlaylists.length,
+        followers: artist?.followers_count || followers.length,
+        followings: followings.length,
       }) as Partial<Record<ArtistTab, number>>,
     [
       artist,
@@ -181,6 +190,8 @@ export function ArtistPage() {
       playlists.length,
       reposts.length,
       repostPlaylists.length,
+      followers.length,
+      followings.length,
     ]
   );
 
@@ -214,6 +225,14 @@ export function ArtistPage() {
       hidden.push('reposts');
     }
 
+    if (sections.followers.status === 'ready' && !sections.followers.hasMore && !followers.length) {
+      hidden.push('followers');
+    }
+
+    if (sections.followings.status === 'ready' && !sections.followings.hasMore && !followings.length) {
+      hidden.push('followings');
+    }
+
     return hidden;
   }, [
     sections,
@@ -224,6 +243,8 @@ export function ArtistPage() {
     playlists.length,
     reposts.length,
     repostPlaylists.length,
+    followers.length,
+    followings.length,
   ]);
 
   // если активный раздел оказался пустым, возвращаемся на обзор
@@ -394,6 +415,28 @@ export function ArtistPage() {
                 artistName={artist?.username ?? ''}
                 onLoadMore={handleRepostsMore}
                 onRetry={handleRepostsRetry}
+              />
+            )}
+
+            {tab === 'followers' && (
+              <ArtistPeopleTab
+                people={followers}
+                meta={sections.followers}
+                scrollRef={scrollRef}
+                onLoadMore={handleFollowersMore}
+                onRetry={handleFollowersRetry}
+                emptyTitle="у артиста нет подписчиков"
+              />
+            )}
+
+            {tab === 'followings' && (
+              <ArtistPeopleTab
+                people={followings}
+                meta={sections.followings}
+                scrollRef={scrollRef}
+                onLoadMore={handleFollowingsMore}
+                onRetry={handleFollowingsRetry}
+                emptyTitle="артист ни на кого не подписан"
               />
             )}
           </div>

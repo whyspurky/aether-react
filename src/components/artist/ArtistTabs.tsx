@@ -17,6 +17,8 @@ const TABS: { id: ArtistTab; label: string }[] = [
   { id: 'releases', label: 'альбомы' },
   { id: 'playlists', label: 'плейлисты' },
   { id: 'reposts', label: 'репосты' },
+  { id: 'followers', label: 'подписчики' },
+  { id: 'followings', label: 'подписки' },
 ];
 
 export function ArtistTabs({ activeTab, counts = {}, onChange, hidden = [] }: Props) {

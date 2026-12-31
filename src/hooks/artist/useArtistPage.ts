@@ -147,10 +147,24 @@ async function fetchSection(
         offset,
       };
     }
+    case 'followers': {
+      const page = await api.getUserFollowers(uid, TRACKS_PAGE, offset);
+      return { items: page.items, hasMore: page.hasMore, count: page.count, offset };
+    }
+    case 'followings': {
+      const page = await api.getUserFollowings(uid, TRACKS_PAGE, offset);
+      return { items: page.items, hasMore: page.hasMore, count: page.count, offset };
+    }
   }
 }
 
-export type ArtistLoadMoreKey = 'tracks' | 'tracksPopular' | 'playlists' | 'reposts';
+export type ArtistLoadMoreKey =
+  | 'tracks'
+  | 'tracksPopular'
+  | 'playlists'
+  | 'reposts'
+  | 'followers'
+  | 'followings';
 
 export function useArtistPage(id: string | undefined) {
   const uid = useMemo(() => {
@@ -162,6 +176,9 @@ export function useArtistPage(id: string | undefined) {
   const tab = entry?.tab ?? 'overview';
   const tracksActive = tab === 'tracks';
   const playlistsActive = tab === 'overview' || tab === 'releases' || tab === 'playlists';
+  // подписчики и подписки грузим только по открытию своей вкладки
+  const followersActive = tab === 'followers';
+  const followingsActive = tab === 'followings';
   const setArtistCache = useStore((s) => s.setArtistCache);
   const plays = useStore((s) => (uid ? s.artistScores[uid]?.plays ?? 0 : 0));
   const seed = useMemo(() => (uid ? findSeedArtist(uid) : null), [uid]);
@@ -237,6 +254,32 @@ export function useArtistPage(id: string | undefined) {
     maxPages: 10,
   });
 
+  const followersQuery = useInfiniteQuery({
+    queryKey: ['artist', uid, 'section', 'followers'],
+    queryFn: ({ pageParam, signal }) =>
+      withLimit(() => fetchSection(uid as number, 'followers', pageParam), signal),
+    initialPageParam: { offset: 0 } as SectionPageParam,
+    getNextPageParam: (last) =>
+      last.hasMore
+        ? ({ offset: last.offset + (last.count ?? last.items.length) } as SectionPageParam)
+        : undefined,
+    enabled: !!uid && followersActive,
+    maxPages: 10,
+  });
+
+  const followingsQuery = useInfiniteQuery({
+    queryKey: ['artist', uid, 'section', 'followings'],
+    queryFn: ({ pageParam, signal }) =>
+      withLimit(() => fetchSection(uid as number, 'followings', pageParam), signal),
+    initialPageParam: { offset: 0 } as SectionPageParam,
+    getNextPageParam: (last) =>
+      last.hasMore
+        ? ({ offset: last.offset + (last.count ?? last.items.length) } as SectionPageParam)
+        : undefined,
+    enabled: !!uid && followingsActive,
+    maxPages: 10,
+  });
+
   const metaOf = (
     query: typeof popularQuery
   ): ArtistSectionMeta => ({
@@ -253,6 +296,8 @@ export function useArtistPage(id: string | undefined) {
     tracks: metaOf(tracksQuery),
     playlists: metaOf(playlistsQuery),
     reposts: metaOf(repostsQuery),
+    followers: metaOf(followersQuery),
+    followings: metaOf(followingsQuery),
   };
 
   const itemsOf = <T extends { id?: number | string }>(data?: {
@@ -279,6 +324,8 @@ export function useArtistPage(id: string | undefined) {
     () => dedupeById(repostsQuery.data?.pages.flatMap((page) => page.playlists ?? []) ?? []),
     [repostsQuery.data]
   );
+  const followers = useMemo(() => itemsOf<User>(followersQuery.data), [followersQuery.data]);
+  const followings = useMemo(() => itemsOf<User>(followingsQuery.data), [followingsQuery.data]);
 
   const setTab = useCallback(
     (tab: ArtistTab) => {
@@ -314,6 +361,8 @@ export function useArtistPage(id: string | undefined) {
       case 'tracks': return tracksQuery;
       case 'playlists': return playlistsQuery;
       case 'reposts': return repostsQuery;
+      case 'followers': return followersQuery;
+      case 'followings': return followingsQuery;
     }
   };
 
@@ -324,7 +373,7 @@ export function useArtistPage(id: string | undefined) {
     },
     // queryOf зависит только от этих запросов
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [popularQuery, tracksPopularQuery, tracksQuery, playlistsQuery, repostsQuery]
+    [popularQuery, tracksPopularQuery, tracksQuery, playlistsQuery, repostsQuery, followersQuery, followingsQuery]
   );
 
   const retrySection = useCallback(
@@ -335,7 +384,7 @@ export function useArtistPage(id: string | undefined) {
       else void query.refetch();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [popularQuery, tracksPopularQuery, tracksQuery, playlistsQuery, repostsQuery]
+    [popularQuery, tracksPopularQuery, tracksQuery, playlistsQuery, repostsQuery, followersQuery, followingsQuery]
   );
 
   const status: 'loading' | 'ready' | 'error' = profile.isPending
@@ -360,6 +409,8 @@ export function useArtistPage(id: string | undefined) {
     playlists,
     reposts,
     repostPlaylists,
+    followers,
+    followings,
     plays,
     setTab,
     setTracksSort,
