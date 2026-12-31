@@ -93,9 +93,6 @@ export function SettingsTabAbout() {
 
       {/* ссылки */}
       <SettingsCard
-        icon="globe"
-        title="полезные ссылки"
-        hint="открываются в браузере"
         bodyClassName="divide-y divide-border-subtle"
       >
         {LINKS.map((link) => (
