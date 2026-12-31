@@ -16,7 +16,7 @@ export const createEmptyArtistEntry = (): ArtistUiEntry => ({
   scrollTopByTab: {},
 });
 
-export type SearchFilter = 'tracks' | 'artists' | 'playlists';
+export type SearchFilter = 'tracks' | 'artists' | 'playlists' | 'albums';
 export type SearchSource = 'soundcloud' | 'ytmusic';
 
 export interface CacheSlice {

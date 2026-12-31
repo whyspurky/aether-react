@@ -10,6 +10,9 @@ import { TrackList } from '@components/track/TrackList';
 import { SearchArtistCard } from '@components/search/SearchArtistCard';
 import { SearchPlaylistCard } from '@components/search/SearchPlaylistCard';
 import { SearchSkeletons } from '@components/search/SearchSkeletons';
+import { api } from '@lib/api';
+import { isSoundcloudLink } from '@lib/soundcloudLink';
+import type { SearchHistoryItem } from '@lib/api/listening';
 
 function cardAnimation(index: number) {
   return {
@@ -34,16 +37,44 @@ export default function SearchPage() {
     tracks,
     artists,
     playlists,
+    albums,
     isLoading,
     error,
     retry,
     sentinelRef,
+    link,
   } = useSearchPage();
 
   const setSearchPage = useStore((s) => s.setSearchPage);
   const playTrack = useStore((s) => s.playTrack);
 
   const [inputFocused, setInputFocused] = useState(false);
+  const [history, setHistory] = useState<SearchHistoryItem[]>([]);
+  const historyKind = `${source}:${filter}`;
+
+  const refreshHistory = useCallback(() => {
+    void api
+      .searchHistoryList()
+      .then(setHistory)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshHistory();
+  }, [refreshHistory, filter, source]);
+
+  useEffect(() => {
+    const text = debouncedQuery.trim();
+    // ссылки не сохраняем в историю запросов
+    if (text.length < 2 || isSoundcloudLink(text)) return;
+    const timer = window.setTimeout(() => {
+      void api
+        .searchHistoryAdd(text, `${source}:${filter}`)
+        .then(refreshHistory)
+        .catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [debouncedQuery, filter, source, refreshHistory]);
 
   useEffect(() => {
     const st = useStore.getState().searchPage;
@@ -99,6 +130,13 @@ export default function SearchPage() {
     [playTrack, tracks]
   );
 
+  const handlePlayResolved = useCallback(
+    async (track: Track) => {
+      await playTrack(track, [track], 0, 'ссылка soundcloud');
+    },
+    [playTrack]
+  );
+
   const focusSearchInput = useCallback(() => {
     document.querySelector<HTMLInputElement>('input[data-search-input]')?.focus();
   }, []);
@@ -109,12 +147,12 @@ export default function SearchPage() {
     requestAnimationFrame(() => focusSearchInput());
   }, [setQuery, setFilter, focusSearchInput]);
 
-  const items = filter === 'tracks' ? tracks : filter === 'artists' ? artists : playlists;
+  const items = filter === 'tracks' ? tracks : filter === 'artists' ? artists : filter === 'albums' ? albums : playlists;
   const hasQuery = query.trim().length > 0;
   const pendingQuery = hasQuery && !debouncedQuery.trim();
-  const showSkeletons = (isLoading || pendingQuery) && items.length === 0;
+  const showSkeletons = !link.isLink && (isLoading || pendingQuery) && items.length === 0;
   const isEmpty =
-    !isLoading && !pendingQuery && !error && items.length === 0 && !!debouncedQuery;
+    !link.isLink && !isLoading && !pendingQuery && !error && items.length === 0 && !!debouncedQuery;
 
   // эвристика: похоже, что выбрана не та раскладка
   const looksLikeWrongLayout = useMemo(() => {
@@ -163,7 +201,95 @@ export default function SearchPage() {
       </div>
 
       <div className="px-1 pt-2 pb-6">
-        {!hasQuery ? null : error && items.length === 0 ? (
+        {!hasQuery ? (
+          (() => {
+            const recent = history.filter((item) => item.kind === historyKind).slice(0, 8);
+            if (recent.length === 0) return null;
+            return (
+              <div className="mx-auto max-w-[680px] animate-content-fade-in">
+                <div className="mb-2 flex items-center justify-between px-1 text-[11px] text-text-tertiary">
+                  <span>недавние запросы</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void api
+                        .searchHistoryClear(historyKind)
+                        .then(refreshHistory)
+                        .catch(() => {});
+                    }}
+                    className="transition-colors hover:text-text-primary"
+                  >
+                    очистить
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {recent.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-0.5 rounded-lg border border-border-subtle bg-white/[0.03] pr-1 text-xs text-text-secondary transition-colors hover:bg-white/[0.06] hover:text-text-primary"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setQuery(item.query)}
+                        className="py-1.5 pl-2.5 pr-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                      >
+                        {item.query}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`удалить запрос ${item.query}`}
+                        onClick={() => {
+                          void api
+                            .searchHistoryDelete(item.id)
+                            .then(refreshHistory)
+                            .catch(() => {});
+                        }}
+                        className="flex h-5 w-5 items-center justify-center rounded text-text-tertiary transition-colors hover:bg-white/[0.08] hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                      >
+                        <Icon name="x" size={10} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()
+        ) : link.isLink ? (
+          <div className="mx-auto max-w-[680px] animate-content-fade-in">
+            {link.loading ? (
+              <div className="flex items-center justify-center gap-3 py-16 text-xs text-text-tertiary">
+                <div
+                  role="status"
+                  aria-label="открытие ссылки soundcloud"
+                  className="h-5 w-5 animate-spin rounded-full border-2 border-text-secondary border-t-transparent"
+                />
+                открываю ссылку soundcloud
+              </div>
+            ) : link.track ? (
+              <>
+                <p className="mb-1 px-1 text-[11px] text-text-tertiary">трек по ссылке soundcloud</p>
+                <TrackList tracks={[link.track]} onTrackClick={handlePlayResolved} />
+              </>
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04]">
+                  <Icon name="alert-circle" size={24} />
+                </div>
+                <p className="text-sm text-text-secondary">
+                  не удалось открыть ссылку: нужна публичная ссылка на трек soundcloud
+                </p>
+                <button
+                  type="button"
+                  onClick={link.retry}
+                  className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-sm text-text-primary outline-none transition-colors hover:bg-white/[0.08] focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--accent-primary)_35%,transparent)]"
+                >
+                  <Icon name="rotate-ccw" size={14} />
+                  повторить
+                </button>
+              </div>
+            )}
+          </div>
+        ) : error && items.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 py-24 text-center animate-content-fade-in">
             <div className="w-14 h-14 rounded-2xl flex items-center justify-center border border-white/[0.08] bg-white/[0.04]">
               <Icon name="alert-circle" size={24} />
@@ -229,7 +355,7 @@ export default function SearchPage() {
                         <SearchArtistCard artist={artist} />
                       </div>
                     ))
-                  : playlists.map((pl, index) => (
+                  : (filter === 'albums' ? albums : playlists).map((pl, index) => (
                       <div key={pl.id} style={cardAnimation(index)}>
                         <SearchPlaylistCard playlist={pl} />
                       </div>

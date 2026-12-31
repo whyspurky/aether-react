@@ -1,5 +1,5 @@
 interface Props {
-  filter: 'tracks' | 'artists' | 'playlists';
+  filter: 'tracks' | 'artists' | 'playlists' | 'albums';
 }
 
 const TRACK_SKELETON_WIDTHS = [

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@components/ui/Icon';
 
-export type FilterType = 'tracks' | 'artists' | 'playlists';
+export type FilterType = 'tracks' | 'artists' | 'playlists' | 'albums';
 
 interface Props {
   filter: FilterType;
@@ -14,6 +14,7 @@ const FILTERS: { id: FilterType; label: string; icon: string }[] = [
   { id: 'tracks', label: 'треки', icon: 'music' },
   { id: 'artists', label: 'артисты', icon: 'mic' },
   { id: 'playlists', label: 'плейлисты', icon: 'folder' },
+  { id: 'albums', label: 'альбомы', icon: 'library' },
 ];
 
 export function SearchFilters({ filter, onChange, available }: Props) {
@@ -25,6 +26,7 @@ export function SearchFilters({ filter, onChange, available }: Props) {
     tracks: null,
     artists: null,
     playlists: null,
+    albums: null,
   });
 
   const [indicator, setIndicator] = useState({ left: 0, width: 0 });

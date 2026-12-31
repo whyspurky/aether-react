@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from '@lib/api';
+import { isSoundcloudLink } from '@lib/soundcloudLink';
 import { useStore } from '@store/store';
 import type { FilterType } from '@components/search/SearchFilters';
 import type { SearchSource } from '@store/slices/cache';
@@ -13,6 +14,7 @@ const PER_PAGE: Record<FilterType, number> = {
   tracks: 20,
   artists: 30,
   playlists: 20,
+  albums: 12,
 };
 
 type ResultItem = Track | User | Playlist;
@@ -59,6 +61,9 @@ function fetchPage(
   }
   if (tab === 'artists') {
     return api.searchUsers(query, offset, perPage).then((items) => ({ items, offset }));
+  }
+  if (tab === 'albums') {
+    return api.searchAlbums(query, perPage, offset).then((items) => ({ items, offset }));
   }
   return api.searchPlaylists(query, perPage, offset).then((items) => ({ items, offset }));
 }
@@ -133,22 +138,49 @@ export function useSearchPage() {
     return () => clearTimeout(timer);
   }, [query]);
 
-  const tracksQuery = useSearchSection('tracks', source, debouncedQuery, filter === 'tracks');
+  // ссылка soundcloud открывается resolve-командой, обычный поиск по ней не нужен
+  const linkText = source === 'soundcloud' ? debouncedQuery : '';
+  const isLink = isSoundcloudLink(linkText);
+  const linkQuery = useQuery({
+    queryKey: ['resolve', 'soundcloud', linkText],
+    queryFn: () => api.resolveTrackUrl(linkText),
+    enabled: isLink,
+    retry: false,
+  });
+
+  const tracksQuery = useSearchSection(
+    'tracks',
+    source,
+    debouncedQuery,
+    filter === 'tracks' && !isLink
+  );
   const artistsQuery = useSearchSection(
     'artists',
     source,
     debouncedQuery,
-    filter === 'artists' && source === 'soundcloud'
+    filter === 'artists' && source === 'soundcloud' && !isLink
   );
   const playlistsQuery = useSearchSection(
     'playlists',
     source,
     debouncedQuery,
-    filter === 'playlists'
+    filter === 'playlists' && !isLink
+  );
+  const albumsQuery = useSearchSection(
+    'albums',
+    source,
+    debouncedQuery,
+    filter === 'albums' && source === 'soundcloud' && !isLink
   );
 
   const activeQuery =
-    filter === 'tracks' ? tracksQuery : filter === 'artists' ? artistsQuery : playlistsQuery;
+    filter === 'tracks'
+      ? tracksQuery
+      : filter === 'artists'
+        ? artistsQuery
+        : filter === 'albums'
+          ? albumsQuery
+          : playlistsQuery;
 
   const itemsOf = (data?: { pages: SearchPage[] }): ResultItem[] =>
     dedupeById(data?.pages.flatMap((page) => page.items) ?? []);
@@ -156,9 +188,11 @@ export function useSearchPage() {
   const tracksData = tracksQuery.data;
   const artistsData = artistsQuery.data;
   const playlistsData = playlistsQuery.data;
+  const albumsData = albumsQuery.data;
   const tracks = useMemo(() => itemsOf(tracksData) as Track[], [tracksData]);
   const artists = useMemo(() => itemsOf(artistsData) as User[], [artistsData]);
   const playlists = useMemo(() => itemsOf(playlistsData) as Playlist[], [playlistsData]);
+  const albums = useMemo(() => itemsOf(albumsData) as Playlist[], [albumsData]);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const activeQueryRef = useRef(activeQuery);
@@ -212,8 +246,8 @@ export function useSearchPage() {
     (next: SearchSource) => {
       setSourceState(next);
       setSearchPage({ source: next });
-      // у youtube music нет вкладки артистов: не оставляем пустой экран
-      if (next === 'ytmusic' && filter === 'artists') {
+      // у youtube music нет вкладок артистов и альбомов: не оставляем пустой экран
+      if (next === 'ytmusic' && (filter === 'artists' || filter === 'albums')) {
         setFilter('tracks');
       }
     },
@@ -233,11 +267,19 @@ export function useSearchPage() {
     tracks,
     artists,
     playlists,
+    albums,
     isLoading: !!debouncedQuery && (activeQuery.isPending || activeQuery.isFetching),
     hasMore: !!activeQuery.hasNextPage,
     isEmpty: !!debouncedQuery && activeQuery.isSuccess && !hasItems,
     error: activeQuery.isError ? 'не удалось загрузить результаты' : null,
     retry,
     sentinelRef,
+    link: {
+      isLink,
+      track: linkQuery.data ?? null,
+      loading: isLink && (linkQuery.isPending || linkQuery.isFetching),
+      error: isLink && !linkQuery.isPending && !linkQuery.isFetching && !linkQuery.data,
+      retry: () => void linkQuery.refetch(),
+    },
   };
 }
