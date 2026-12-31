@@ -1,13 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Icon } from '@components/ui/Icon';
 import { HomeHero } from '@components/home/HomeHero';
 import { RecentTracks } from '@components/home/RecentTracks';
 import { MixesRail, mixDisplayName } from '@components/home/MixesRail';
+import { SelectionRail } from '@components/home/SelectionRail';
+import { FollowingsReleasesRail } from '@components/home/FollowingsReleasesRail';
 import { usePlaylistDrawer } from '@components/playlist/PlaylistDrawerProvider';
 import { useStore } from '@store/store';
 import { hasProfileSeeds } from '@store/slices/profile';
 import { useProxyReady } from '@hooks/app/useProxySync';
+import { api } from '@lib/api';
 import type { Mix, RecBucket } from '@lib/api/recommend';
-import type { Playlist, Track } from '@store/types';
+import type { Playlist, SelectionItem, SelectionShelf, Track } from '@store/types';
 
 const TAB_ORDER: RecBucket[] = ['wave', 'fresh', 'same_artist', 'adjacent', 'same_vibe', 'other'];
 const TAB_LABELS: Record<RecBucket, string> = {
@@ -32,8 +37,62 @@ export default function HomePage() {
   const dropWaveTrack = useStore((s) => s.dropWaveTrack);
   const playTrack = useStore((s) => s.playTrack);
   const { openPlaylist } = usePlaylistDrawer();
+  const navigate = useNavigate();
   const proxyReady = useProxyReady();
   const [selectedTab, setSelectedTab] = useState<RecBucket>('wave');
+  const [shelves, setShelves] = useState<SelectionShelf[]>([]);
+  const [shelvesLoading, setShelvesLoading] = useState(true);
+  const [shelvesError, setShelvesError] = useState<string | null>(null);
+
+  const loadShelves = useCallback(async () => {
+    setShelvesLoading(true);
+    setShelvesError(null);
+    try {
+      const result = await api.getMixedSelections(16);
+      setShelves(result);
+    } catch (err) {
+      setShelvesError(err instanceof Error ? err.message : 'ошибка загрузки');
+    } finally {
+      setShelvesLoading(false);
+    }
+  }, []);
+
+  // полки soundcloud не зависят от профиля и волны: грузим один раз при открытии
+  useEffect(() => {
+    void loadShelves();
+  }, [loadShelves]);
+
+  const openSelection = useCallback(
+    async (item: SelectionItem) => {
+      if (item.kind === 'system-playlist') {
+        if (!item.urn) return;
+        const data = await api.getSystemPlaylist(item.urn);
+        if (!data || data.tracks.length === 0) return;
+        const title = data.title || item.title;
+        const playlist: Playlist = {
+          id: `selection-${data.urn}`,
+          name: title,
+          title,
+          tracks: data.tracks,
+          artwork_url: data.artwork_url || item.artwork_url,
+          track_count: data.tracks.length,
+        };
+        openPlaylist(playlist, { tracks: data.tracks, local: true });
+        return;
+      }
+      if (!item.id) return;
+      const playlist: Playlist = {
+        id: item.id,
+        name: item.title,
+        title: item.title,
+        tracks: [],
+        artwork_url: item.artwork_url,
+        track_count: item.track_count,
+      };
+      openPlaylist(playlist);
+    },
+    [openPlaylist]
+  );
 
   // волна и миксы сами решают, пора ли обновляться: по ttl или по событиям профиля
   useEffect(() => {
@@ -124,6 +183,52 @@ export default function HomePage() {
           onPlay={playMix}
           onRetry={() => void loadMixes(true)}
         />
+
+        <SelectionRail
+          shelves={shelves}
+          loading={shelvesLoading}
+          error={shelvesError}
+          onOpen={(item) => void openSelection(item)}
+          onRetry={() => void loadShelves()}
+        />
+
+        <FollowingsReleasesRail />
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => navigate('/stats')}
+            className="group flex items-center gap-3 rounded-xl border border-border-subtle bg-white/[0.03] p-4 text-left transition-colors hover:bg-white/[0.06]"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-muted)] text-[var(--accent-primary)]">
+              <Icon name="chart-line" size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-text-primary">статистика</span>
+              <span className="block truncate text-xs text-text-tertiary">
+                журнал прослушиваний, топы, календарь и экспорт
+              </span>
+            </span>
+            <Icon name="chevron-right" size={15} className="shrink-0 text-text-tertiary transition-transform group-hover:translate-x-0.5 group-hover:text-text-primary" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/feed')}
+            className="group flex items-center gap-3 rounded-xl border border-border-subtle bg-white/[0.03] p-4 text-left transition-colors hover:bg-white/[0.06]"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-muted)] text-[var(--accent-primary)]">
+              <Icon name="flame" size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-text-primary">лента</span>
+              <span className="block truncate text-xs text-text-tertiary">
+                треки и плейлисты подписок SoundCloud
+              </span>
+            </span>
+            <Icon name="chevron-right" size={15} className="shrink-0 text-text-tertiary transition-transform group-hover:translate-x-0.5 group-hover:text-text-primary" />
+          </button>
+        </div>
 
         <RecentTracks tracks={history} />
       </div>
