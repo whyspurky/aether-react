@@ -41,6 +41,7 @@ pub async fn download_ranged(
     cancel: &(dyn Fn() -> bool + Send + Sync),
     total_hint: Option<u64>,
 ) -> Result<(Bytes, Option<u64>), String> {
+    crate::api::core::guard::validate_media_url(url).map_err(|e| format!("url: {e}"))?;
     if cancel() {
         return Err("загрузка отменена".into());
     }
@@ -217,6 +218,7 @@ async fn fetch_chunk(
     start: u64,
     end: u64,
 ) -> Result<Bytes, String> {
+    crate::api::core::guard::validate_media_url(url).map_err(|e| format!("url: {e}"))?;
     let response = tokio::time::timeout(
         RANGE_REQUEST_TIMEOUT,
         client
@@ -298,6 +300,9 @@ mod tests {
         assert!(!encrypted("#EXTM3U\n#EXT-X-KEY:METHOD=NONE\nseg1.ts"));
         assert!(encrypted("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\nseg1.ts"));
         assert!(!encrypted("#EXTM3U\nseg1.ts"));
+        // ключ без method тоже считаем шифрованием: не угадываем, что он безвреден
+        assert!(encrypted("#EXTM3U\n#EXT-X-KEY:URI=\"k\"\nseg1.ts"));
+        assert!(encrypted("#EXTM3U\n#EXT-X-KEY:\nseg1.ts"));
     }
 
     #[test]
@@ -636,6 +641,14 @@ pub async fn prepare_hls_for_quality(
         return Err("encrypted hls is not supported".into());
     }
     let playlist = media_playlist(client, &text, m3u8_url, quality, deadline).await?;
+    if playlist
+        .init
+        .iter()
+        .chain(playlist.segments.iter())
+        .any(|url| crate::api::core::guard::validate_media_url(url).is_err())
+    {
+        return Err("playlist содержит недопустимый url".into());
+    }
     if playlist.segments.is_empty() {
         return Err("no segments found in m3u8".into());
     }
@@ -676,6 +689,10 @@ async fn media_playlist(
     }
     let mut last_error = "master playlist: no media playlist".to_string();
     for variant in variants {
+        if crate::api::core::guard::validate_media_url(&variant).is_err() {
+            last_error = "rendition url отклонен проверкой".into();
+            continue;
+        }
         let media = match fetch_text(client, &variant, deadline).await {
             Ok(media) => media,
             Err(err) => {
@@ -810,6 +827,7 @@ async fn fetch_range_once(
     start: u64,
     end: u64,
 ) -> Result<(Bytes, Option<u64>), String> {
+    crate::api::core::guard::validate_media_url(url).map_err(|e| format!("url: {e}"))?;
     let step_timeout = if crate::bypass::is_bypass_active() {
         Duration::from_millis(2500)
     } else {
@@ -1007,6 +1025,7 @@ fn host_of(url: &str) -> String {
 
 // браузер тянет медиа как audio: остальные заголовки ставит профиль эмуляции
 async fn media_get(client: &Client, url: &str) -> Result<Response, String> {
+    crate::api::core::guard::validate_media_url(url).map_err(|e| format!("url: {e}"))?;
     client
         .get(url)
         .header("sec-fetch-site", "cross-site")

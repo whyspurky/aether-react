@@ -2824,6 +2824,7 @@ async fn fetch_inner(
     total: u64,
     sink: Option<&(dyn Fn(u64, Bytes) + Send + Sync)>,
 ) -> Result<Bytes, String> {
+    crate::api::core::guard::validate_media_url(url).map_err(|e| format!("url: {e}"))?;
     let mut last = String::from("чанк не скачался");
     // в обходе короткие куски: зависший не должен ждать 8 с
     let step_timeout = if crate::bypass::is_bypass_active() { Duration::from_millis(2500) } else { REQUEST_TIMEOUT };
@@ -2920,6 +2921,7 @@ async fn fetch_inner(
 }
 
 async fn probe_total(client: &Client, url: &str) -> Result<u64, String> {
+    crate::api::core::guard::validate_media_url(url).map_err(|e| format!("url: {e}"))?;
     let response = tokio::time::timeout(
         Duration::from_secs(8),
         client.get(url).header("Range", "bytes=0-0").send(),
